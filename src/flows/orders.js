@@ -1,0 +1,336 @@
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const { ChannelType, AttachmentBuilder, ButtonStyle, EmbedBuilder } = require("discord.js");
+const { getCfg, Orders } = require("../db");
+const U = require("../util");
+const C = require("../core");
+const { EPH, pad, php, parseInt0, parsePrice, isStaff, isAdmin, themed, textEmbed, errEmbed, okEmbed, notify, deny, btn, linkBtn, row, modal, withLock, logErr } = U;
+
+const collectors = new Map();
+const isImg = (a) => (a.contentType || "").startsWith("image/");
+const H = {};
+
+/* ═════════════ PANEL → ORDER TYPE → TICKET ═════════════ */
+H["panel:orders"] = async (i) => {
+  const types = getCfg().orderTypes.slice(0, 5);
+  await i.reply({
+    embeds: [textEmbed("orderSelect", { user: `<@${i.user.id}>` })],
+    components: [row(...types.map((t) => btn(`otype:${t.id}`, t.label, ButtonStyle.Primary, t.emoji || "🛒")))],
+    flags: EPH,
+  });
+};
+H.otype = async (i) => {
+  const type = getCfg().orderTypes.find((t) => t.id === i.customId.split(":")[1]);
+  if (!type) return deny(i, "That order type is no longer available.");
+  await i.deferUpdate();
+  await openTicket(i, "order", type);
+};
+H["panel:reports"] = async (i) => {
+  await i.deferReply({ flags: EPH });
+  await openTicket(i, "report", null);
+};
+
+async function createTicket(i, kind, type, cfg) {
+  const guild = i.guild;
+  const existing = Orders.active(i.user.id, kind);
+  if (existing) {
+    const ch = await guild.channels.fetch(existing.channel_id).catch(() => null);
+    if (ch) return { dup: ch };
+    Orders.update(existing.id, { closed: 1 }); // channel vanished
+  }
+  const number = Orders.peek(kind);
+  const parent = kind === "report" ? cfg.categories.reports || cfg.categories.opened : cfg.categories.opened;
+  const channel = await guild.channels.create({
+    name: C.nameFor({ kind, status: "open", username: i.user.username, number }, cfg),
+    type: ChannelType.GuildText,
+    parent,
+    topic: `${kind === "report" ? "Report" : "Order"} #${pad(number)} • ${i.user.tag} • ${i.user.id}`,
+    permissionOverwrites: C.ticketOverwrites(guild, i.user.id, cfg),
+  });
+  const order = Orders.create({
+    kind, channel_id: channel.id, user_id: i.user.id, username: i.user.username,
+    type_id: type?.id, type_label: type?.label || "Report", header: type?.header, form: type?.form || [],
+  });
+  return { order, channel };
+}
+
+async function openTicket(i, kind, type) {
+  const cfg = getCfg();
+  if (!cfg.categories.opened) return notify(i, errEmbed("The shop isn’t fully set up yet. Please ask an admin to run `/setup`."));
+  let res;
+  try {
+    res = await withLock(() => createTicket(i, kind, type, cfg));
+  } catch (e) {
+    logErr("createTicket", e);
+    return notify(i, errEmbed("I couldn’t create your ticket. Please tell an admin to check my **Manage Channels** permission and the category limits."));
+  }
+  if (res.dup) return notify(i, errEmbed(`You already have an active ${kind} ticket: ${res.dup}`));
+  const { order, channel } = res;
+
+  const welcome =
+    kind === "order"
+      ? {
+          embeds: [textEmbed("orderWelcome", { user: `<@${i.user.id}>`, method: type.label }, { accent: true, banner: true })],
+          components: [row(btn("order:form", "Fill Out Order Form", ButtonStyle.Primary, "📝"))],
+        }
+      : {
+          embeds: [textEmbed("reportWelcome", { user: `<@${i.user.id}>` }, { accent: true, banner: true })],
+          components: [row(btn("report:claim", "Claim Report", ButtonStyle.Primary, "📋"), btn("ticket:close", "Close Ticket", ButtonStyle.Danger, "🔒"))],
+        };
+  const msg = await channel.send(welcome);
+  Orders.update(order.id, { details_msg_id: msg.id });
+
+  await i.editReply({
+    embeds: [textEmbed(kind === "order" ? "ticketCreated" : "reportCreated", { ticket: `<#${channel.id}>` }, { accent: true })],
+    components: [row(linkBtn("Open Ticket", channel.url, "🎫"))],
+  });
+}
+
+/* ═════════════ ORDER FORM (customer) ═════════════ */
+function orderFormModal(o) {
+  return modal(
+    "order:mform",
+    `${o.type_label} • Order Form`,
+    o.form.map((label, idx) => ({
+      id: `f${idx}`,
+      label,
+      max: 100,
+      value: o.fields.find((f) => f.label === label)?.value,
+      ph: C.isRobux(label) ? "Numbers only, e.g. 500" : `Enter ${C.shortLabel(label).toLowerCase()}`,
+    }))
+  );
+}
+
+H["order:form"] = async (i) => {
+  const o = await C.need(i, { ownerOrStaff: true, kind: "order", notClosed: true });
+  if (!o) return;
+  const staff = isStaff(i.member);
+  const allowed = staff ? ["open", "processing", "awaiting_payment"] : ["open", "processing"];
+  if (!allowed.includes(o.status)) return deny(i, "This order can no longer be edited.");
+  await i.showModal(orderFormModal(o));
+};
+
+H["order:mform"] = async (i) => {
+  const o = await C.need(i, { ownerOrStaff: true, kind: "order", notClosed: true });
+  if (!o) return;
+  const staff = isStaff(i.member);
+  if (!(staff ? ["open", "processing", "awaiting_payment"] : ["open", "processing"]).includes(o.status))
+    return deny(i, "This order can no longer be edited.");
+  const fields = o.form.map((label, idx) => ({ label, value: i.fields.getTextInputValue(`f${idx}`).trim() }));
+  for (const f of fields) {
+    if (C.isRobux(f.label)) {
+      const n = parseInt0(f.value);
+      if (!n || n < 1) return deny(i, `Please enter a valid **${f.label}** (numbers only).`);
+      f.value = String(n);
+    }
+  }
+  const rf = fields.find((f) => C.isRobux(f.label));
+  const upd = Orders.update(o.id, { fields, robux: rf ? parseInt0(rf.value) : null, details_msg_id: i.message?.id || o.details_msg_id });
+  await i.update({ embeds: C.detailsEmbeds(upd), components: C.detailsRows(upd) });
+  if (upd.confirm_msg_id) await C.refreshMessages(i.guild, upd);
+};
+
+/* ═════════════ CLAIM + CONFIRM (staff) ═════════════ */
+H["order:claim"] = async (i) => {
+  const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: ["open", "processing"] });
+  if (!o) return;
+  if (!o.fields.length) return deny(i, "The customer hasn’t submitted the order form yet.");
+  if (o.claimed_by && o.claimed_by !== i.user.id && !isAdmin(i.member)) return deny(i, `This order is already claimed by <@${o.claimed_by}>.`);
+  const inputs = o.form.slice(0, 4).map((label, idx) => ({
+    id: `f${idx}`, label, max: 100, value: o.fields.find((f) => f.label === label)?.value,
+  }));
+  inputs.push({ id: "price", label: "Total Price (PHP)", max: 12, ph: "e.g. 250", value: o.price ? String(o.price) : undefined });
+  await i.showModal(modal("order:mconfirm", `Confirm Order #${pad(o.number)}`, inputs));
+};
+
+H["order:mconfirm"] = async (i) => {
+  let o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: ["open", "processing"] });
+  if (!o) return;
+  if (o.claimed_by && o.claimed_by !== i.user.id && !isAdmin(i.member)) return deny(i, `Already claimed by <@${o.claimed_by}>.`);
+  const price = parsePrice(i.fields.getTextInputValue("price"));
+  if (!price) return deny(i, "Please enter a valid price, e.g. `250` or `250.50`.");
+  const fields = o.fields.map((f) => ({ ...f }));
+  o.form.slice(0, 4).forEach((label, idx) => {
+    const f = fields.find((x) => x.label === label);
+    if (f) f.value = i.fields.getTextInputValue(`f${idx}`).trim() || f.value;
+  });
+  for (const f of fields) if (C.isRobux(f.label)) f.value = String(parseInt0(f.value) || 0);
+  const rf = fields.find((f) => C.isRobux(f.label));
+  if (rf && Number(rf.value) < 1) return deny(i, "Robux amount must be a positive number.");
+
+  await i.deferUpdate();
+  const fresh = Orders.byId(o.id);
+  if (!["open", "processing"].includes(fresh.status)) return notify(i, errEmbed("Someone already confirmed this order."));
+  o = Orders.update(o.id, {
+    fields, robux: rf ? parseInt0(rf.value) : null, price,
+    claimed_by: i.user.id, claimed_at: fresh.claimed_at || Date.now(), status: "awaiting_payment",
+  });
+  const ch = await C.syncTicket(i.guild, o);
+  await C.refreshMessages(i.guild, o);
+  if (ch) await C.postConfirm(ch, Orders.byId(o.id));
+};
+
+H["report:claim"] = async (i) => {
+  const o = await C.need(i, { staff: true, kind: "report", notClosed: true });
+  if (!o) return;
+  if (o.claimed_by) return deny(i, `Already claimed by <@${o.claimed_by}>.`);
+  Orders.update(o.id, { claimed_by: i.user.id, claimed_at: Date.now() });
+  const e = EmbedBuilder.from(i.message.embeds[0]).addFields({ name: "Handled By", value: `<@${i.user.id}>` });
+  await i.update({ embeds: [e], components: [row(btn("report:claim", "Claimed", ButtonStyle.Secondary, "✅", true), btn("ticket:close", "Close Ticket", ButtonStyle.Danger, "🔒"))] });
+};
+
+/* ═════════════ CLOSE / REOPEN / DELETE ═════════════ */
+H["ticket:close"] = async (i) => {
+  const o = await C.need(i, { staff: true, notClosed: true });
+  if (!o) return;
+  await i.deferReply({ flags: EPH });
+  await C.closeTicket(i.guild, i.channel, o, i.user);
+  await i.editReply({ embeds: [okEmbed("Ticket closed and transcript logged.")] });
+};
+H["ticket:reopen"] = async (i) => {
+  const o = await C.need(i, { staff: true });
+  if (!o) return;
+  if (!o.closed) return deny(i, "This ticket isn’t closed.");
+  await C.reopenTicket(i.guild, i.channel, o);
+  await i.update({ embeds: [okEmbed(`Ticket reopened by <@${i.user.id}>.`)], components: [] });
+};
+H["ticket:delete"] = async (i) => {
+  const o = await C.need(i, { staff: true });
+  if (!o) return;
+  if (!o.closed) await C.logTranscript(i.guild, i.channel, o, i.user);
+  await i.update({ embeds: [themed({ thumb: false }).setDescription("🗑️ Deleting this ticket in **5 seconds**…")], components: [] });
+  setTimeout(() => i.channel.delete(`Deleted by ${i.user.tag}`).catch((e) => logErr("delete", e)), 5000);
+};
+
+/* ═════════════ PAYMENT ═════════════ */
+function paymentPayload(o) {
+  const p = getCfg().payment;
+  if (!p.name || !p.number) return null;
+  const t = U.getText("payment");
+  const e = themed({ accent: true })
+    .setTitle(t.title)
+    .setDescription(
+      `${t.description}\n\n**Payment Method:** ${p.method}\n**Account Name:** ${p.name}\n**Account Number:** ${p.number}\n**Amount to Pay:** ${php(o.price)}\n**Order Reference:** #${pad(o.number)}\n\n📸 Please submit a clear screenshot of your payment receipt after completing the transaction.`
+    );
+  const files = [];
+  if (p.qr && fs.existsSync(p.qr)) {
+    const name = `payment-qr${path.extname(p.qr)}`;
+    files.push(new AttachmentBuilder(p.qr, { name }));
+    e.setImage(`attachment://${name}`);
+  }
+  return {
+    embeds: [e], files,
+    components: [row(btn("pay:copy", "Copy Payment Details", ButtonStyle.Secondary, "📋"), btn("pay:proof", "Submit Payment Proof", ButtonStyle.Primary, "📸"))],
+  };
+}
+
+H["pay:start"] = async (i) => {
+  const o = await C.need(i, { owner: true, kind: "order", notClosed: true, statuses: ["awaiting_payment"], msg: "Payment isn’t open for this order right now." });
+  if (!o) return;
+  const payload = paymentPayload(o);
+  if (!payload) return deny(i, "Payment details haven’t been configured yet. Please ping a staff member.");
+  await i.reply({ ...payload, flags: EPH });
+};
+
+H["pay:copy"] = async (i) => {
+  const o = await C.need(i, { owner: true, kind: "order" });
+  if (!o) return;
+  const p = getCfg().payment;
+  await i.reply({
+    content: "**" + p.method + "** — tap & hold to copy\n```" + p.number + "```\n```Name:   " + p.name + "\nAmount: " + Number(o.price).toFixed(2) + "\nRef:    #" + pad(o.number) + "```",
+    flags: EPH,
+  });
+};
+
+H["pay:proof"] = async (i) => {
+  const o = await C.need(i, { owner: true, kind: "order", notClosed: true, statuses: ["awaiting_payment"], msg: "Proof was already submitted, or payment isn’t open." });
+  if (!o) return;
+  await i.showModal(modal("pay:mproof", "Submit Payment Proof", [{ id: "ref", label: "Transaction Reference Number", min: 4, max: 40, ph: "From your GCash receipt" }]));
+};
+
+H["pay:mproof"] = async (i) => {
+  const o = await C.need(i, { owner: true, kind: "order", notClosed: true, statuses: ["awaiting_payment"], msg: "Proof was already submitted, or payment isn’t open." });
+  if (!o) return;
+  const ref = i.fields.getTextInputValue("ref").trim();
+  await i.reply({
+    embeds: [themed({ accent: true, thumb: false }).setTitle("📸・ One more step!").setDescription("Upload a clear **screenshot of your payment receipt** in this ticket within **3 minutes**.\nI’ll attach it to your order and tidy up your message automatically.")],
+    flags: EPH,
+  });
+  const key = `pay:${o.id}`;
+  collectors.get(key)?.stop("replaced");
+  const col = i.channel.createMessageCollector({ filter: (m) => m.author.id === i.user.id && m.attachments.some(isImg), max: 1, time: 180_000 });
+  collectors.set(key, col);
+  col.on("collect", async (m) => {
+    try {
+      const fresh = Orders.byId(o.id);
+      if (fresh.status !== "awaiting_payment") return;
+      const att = m.attachments.find(isImg);
+      const buf = Buffer.from(await (await fetch(att.url)).arrayBuffer());
+      const name = `payment-proof${path.extname(att.name || "") || ".png"}`;
+      const upd = Orders.update(o.id, { status: "payment_submitted", payment_ref: ref });
+      const t = U.getText("paymentSubmitted");
+      const e = themed({ accent: true })
+        .setTitle(t.title)
+        .setDescription(
+          `${t.description}\n\n**Order Reference:** #${pad(o.number)}\n**Customer:** <@${o.user_id}>\n**Amount Paid:** ${php(o.price)}\n**Transaction Ref:** \`${ref}\`\n**Submitted:** <t:${Math.floor(Date.now() / 1000)}:R>`
+        )
+        .setImage(`attachment://${name}`);
+      const sent = await i.channel.send({
+        embeds: [e], files: [new AttachmentBuilder(buf, { name })],
+        components: [row(btn("pay:verify", "Verify Payment", ButtonStyle.Success, "✅"), btn("pay:reject", "Reject Payment", ButtonStyle.Danger, "❌"))],
+      });
+      Orders.update(o.id, { payment_msg_id: sent.id });
+      await m.delete().catch(() => {});
+      await C.refreshMessages(i.guild, Orders.byId(upd.id));
+      await i.editReply({ embeds: [okEmbed("Payment proof received! Please wait for staff verification.")] }).catch(() => {});
+    } catch (err) {
+      logErr("payment proof", err);
+      i.followUp({ embeds: [errEmbed("I couldn’t process that screenshot. Please try **Submit Payment Proof** again.")], flags: EPH }).catch(() => {});
+    }
+  });
+  col.on("end", (_c, reason) => {
+    if (collectors.get(key) === col) collectors.delete(key);
+    if (reason === "time") i.editReply({ embeds: [errEmbed("Timed out — click **Submit Payment Proof** to try again.")] }).catch(() => {});
+  });
+};
+
+H["pay:verify"] = async (i) => {
+  const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: ["payment_submitted"], msg: "There’s no pending payment to verify." });
+  if (!o) return;
+  if (i.user.id === o.user_id && !isAdmin(i.member)) return deny(i, "You can’t verify your own payment.");
+  await i.deferUpdate();
+  const upd = await C.markPaid(i.guild, i.channel, o, i.user.id);
+  await i.channel.send({
+    content: `<@${o.user_id}>`,
+    embeds: [okEmbed(`Payment **verified** by <@${i.user.id}>! Your order #${pad(upd.number)} is now being prepared. ♡`)],
+  });
+};
+
+H["pay:reject"] = async (i) => {
+  const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: ["payment_submitted"], msg: "There’s no pending payment to reject." });
+  if (!o) return;
+  await i.showModal(modal("pay:mreject", "Reject Payment", [{ id: "reason", label: "Reason (shown to customer)", long: true, required: false, max: 300 }]));
+};
+
+H["pay:mreject"] = async (i) => {
+  const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: ["payment_submitted"], msg: "There’s no pending payment to reject." });
+  if (!o) return;
+  const reason = i.fields.getTextInputValue("reason").trim();
+  await i.deferUpdate();
+  const upd = Orders.update(o.id, { status: "awaiting_payment", payment_ref: null });
+  await C.settlePaymentMsg(i.channel, o, `❌ Rejected by <@${i.user.id}>${reason ? `\n**Reason:** ${reason}` : ""}`);
+  await C.refreshMessages(i.guild, upd);
+  await i.channel.send({
+    content: `<@${o.user_id}>`,
+    embeds: [errEmbed(`Your payment proof was **rejected**${reason ? `: ${reason}` : "."}\nPlease press **Proceed to Payment** and submit a new proof.`)],
+  });
+};
+
+/* ═════════════ router ═════════════ */
+async function handle(i) {
+  const fn = H[i.customId] || (i.customId.startsWith("otype:") ? H.otype : null);
+  if (fn) await fn(i);
+}
+
+module.exports = { handle, paymentPayload };

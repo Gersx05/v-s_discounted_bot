@@ -1,0 +1,282 @@
+"use strict";
+const { PermissionFlagsBits: P, AttachmentBuilder, ButtonStyle } = require("discord.js");
+const { getCfg, Orders } = require("./db");
+const U = require("./util");
+const { pad, php, rbx, sanitize, parseInt0, isStaff, themed, textEmbed, errEmbed, okEmbed, deny, btn, row, logErr } = U;
+
+/* ═════════════ status helpers ═════════════ */
+const STATUS_TEXT = {
+  open: "Awaiting staff confirmation",
+  processing: "Processing",
+  awaiting_payment: "Awaiting Payment",
+  payment_submitted: "Payment submitted — awaiting verification",
+  paid: "Paid ✓ — preparing your order",
+  done: "Completed ✓",
+};
+const GROUP = { open: "opened", processing: "claimed", awaiting_payment: "claimed", payment_submitted: "claimed", paid: "paid", done: "done" };
+
+const isRobux = (l) => /robux/i.test(l);
+const shortLabel = (l) => l.replace(/^roblox\s+/i, "");
+const fmtVal = (f) => (isRobux(f.label) ? rbx(parseInt0(f.value)) : f.value);
+const statusLine = (o) => `${STATUS_TEXT[o.status]}${o.closed ? " • 🔒 Closed" : ""}`;
+const fieldLines = (o) => o.fields.map((f) => `**${f.label}:** ${fmtVal(f)}`);
+
+function nameFor(o, cfg = getCfg()) {
+  const key = o.kind === "report" ? "report" : GROUP[o.status];
+  return (cfg.naming[key] || "{user}-{num}")
+    .replace("{user}", sanitize(o.username))
+    .replace("{num}", pad(o.number))
+    .slice(0, 100);
+}
+
+/* ═════════════ guard used by buttons + slash commands ═════════════ */
+async function need(i, opt = {}) {
+  const o = Orders.byChannel(i.channelId);
+  if (!o) {
+    await deny(i, "This only works inside an active shop ticket.");
+    return null;
+  }
+  const staff = isStaff(i.member);
+  const owner = i.user.id === o.user_id;
+  if (opt.staff && !staff) return void (await deny(i, "Only **staff** can do this.")), null;
+  if (opt.owner && !owner) return void (await deny(i, "Only the ticket owner can do this.")), null;
+  if (opt.ownerOrStaff && !(owner || staff)) return void (await deny(i, "This isn’t your ticket.")), null;
+  if (opt.kind && o.kind !== opt.kind) return void (await deny(i, `This only works in ${opt.kind} tickets.`)), null;
+  if (opt.notClosed && o.closed) return void (await deny(i, "This ticket is closed. Reopen it first.")), null;
+  if (opt.statuses && !opt.statuses.includes(o.status))
+    return void (await deny(i, opt.msg || `Not available while the order is **${STATUS_TEXT[o.status]}**.`)), null;
+  return o;
+}
+
+/* ═════════════ embeds + rows ═════════════ */
+function detailsEmbeds(o) {
+  const t = U.getText("orderDetails");
+  const lines = [
+    `**Customer:** <@${o.user_id}>`,
+    `**Order ID:** #${pad(o.number)}`,
+    `**Order Type:** ${o.type_label}`,
+    ...fieldLines(o),
+    `**Status:** ${statusLine(o)}`,
+  ];
+  if (o.claimed_by) lines.push(`**Claimed By:** <@${o.claimed_by}>`);
+  const details = themed({ accent: true }).setTitle(t.title).setDescription(`${lines.join("\n")}\n\n${t.description}`);
+  const form = themed({ thumb: false }).setDescription(
+    `♐︎・${o.header}\n╰┈➤ ᴏʀᴅᴇʀ ꜰᴏʀᴍ\n\n${o.fields.map((f) => `✦ ${shortLabel(f.label)}: ${f.value}`).join("\n")}`
+  );
+  return [form, details];
+}
+
+function detailsRows(o) {
+  const claim =
+    o.status === "open"
+      ? btn("order:claim", "Claim Order", ButtonStyle.Primary, "📋", !!o.closed)
+      : o.status === "processing"
+      ? btn("order:claim", "Set Price & Confirm", ButtonStyle.Primary, "💰", !!o.closed)
+      : btn("order:claim", "Claimed", ButtonStyle.Secondary, "✅", true);
+  const editable = ["open", "processing", "awaiting_payment"].includes(o.status) && !o.closed;
+  return [row(claim, btn("order:form", "Edit Details", ButtonStyle.Secondary, "✏️", !editable), btn("ticket:close", "Close Ticket", ButtonStyle.Danger, "🔒", !!o.closed))];
+}
+
+function confirmEmbed(o) {
+  const t = U.getText("orderConfirmed");
+  const lines = [
+    `**Order ID:** #${pad(o.number)}`,
+    `**Order Type:** ${o.type_label}`,
+    ...fieldLines(o),
+    `**Total Amount:** ${php(o.price)}`,
+    `**Processed By:** <@${o.claimed_by}>`,
+    `**Status:** ${STATUS_TEXT[o.status]}`,
+  ];
+  return themed({ accent: true }).setTitle(t.title).setDescription(`${t.description}\n\n${lines.join("\n")}`);
+}
+const confirmRows = (o) => [
+  row(btn("pay:start", "Proceed to Payment", ButtonStyle.Success, "💳", !(o.status === "awaiting_payment" && !o.closed))),
+];
+
+/* ═════════════ channel plumbing ═════════════ */
+const getChannel = (guild, o) => guild.channels.fetch(o.channel_id).catch(() => null);
+
+function ticketOverwrites(guild, userId, cfg = getCfg()) {
+  const staffPerms = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks, P.ManageMessages];
+  const ow = [
+    { id: guild.id, deny: [P.ViewChannel] },
+    { id: userId, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks] },
+    { id: guild.members.me.id, allow: [...staffPerms, P.ManageChannels] },
+  ];
+  for (const id of new Set([...cfg.roles.staff, ...cfg.roles.admin])) if (guild.roles.cache.has(id)) ow.push({ id, allow: staffPerms });
+  return ow;
+}
+
+/** Move + rename a ticket to match its status. Rename is fire-and-forget (Discord limits renames to 2 / 10 min / channel). */
+async function syncTicket(guild, o) {
+  const cfg = getCfg();
+  const ch = await getChannel(guild, o);
+  if (!ch) return null;
+  const catId = o.kind === "report" ? cfg.categories.reports || cfg.categories.opened : cfg.categories[GROUP[o.status]];
+  if (catId && ch.parentId !== catId) {
+    const cat = await guild.channels.fetch(catId).catch(() => null);
+    if (cat) await ch.setParent(cat, { lockPermissions: false }).catch((e) => logErr("move (category full?)", e));
+  }
+  const name = nameFor(o, cfg);
+  if (ch.name !== name) ch.setName(name).catch((e) => logErr("rename", e));
+  return ch;
+}
+
+async function refreshMessages(guild, o) {
+  const ch = await getChannel(guild, o);
+  if (!ch) return;
+  const edit = async (id, payload) => {
+    if (!id) return;
+    const m = await ch.messages.fetch(id).catch(() => null);
+    if (m) await m.edit(payload).catch((e) => logErr("refresh", e));
+  };
+  if (o.kind === "order" && o.fields.length) await edit(o.details_msg_id, { embeds: detailsEmbeds(o), components: detailsRows(o) });
+  if (o.confirm_msg_id) await edit(o.confirm_msg_id, { embeds: [confirmEmbed(o)], components: confirmRows(o) });
+}
+
+async function postConfirm(ch, o) {
+  const payload = { embeds: [confirmEmbed(o)], components: confirmRows(o) };
+  const old = o.confirm_msg_id ? await ch.messages.fetch(o.confirm_msg_id).catch(() => null) : null;
+  if (old) return old.edit(payload);
+  const m = await ch.send(payload);
+  Orders.update(o.id, { confirm_msg_id: m.id });
+  return m;
+}
+
+async function settlePaymentMsg(ch, o, text) {
+  if (!o.payment_msg_id) return;
+  const m = await ch.messages.fetch(o.payment_msg_id).catch(() => null);
+  if (!m || !m.embeds[0]) return;
+  const { EmbedBuilder } = require("discord.js");
+  const e = EmbedBuilder.from(m.embeds[0]).addFields({ name: "Verification", value: text });
+  await m.edit({ embeds: [e], components: [] }).catch((er) => logErr("settle", er));
+}
+
+const logSend = async (guild, payload) => {
+  const id = getCfg().channels.logs;
+  if (!id) return null;
+  const ch = await guild.channels.fetch(id).catch(() => null);
+  return ch ? ch.send(payload).catch((e) => logErr("log", e)) : null;
+};
+
+/* ═════════════ order lifecycle ═════════════ */
+async function claimOrder(guild, o, staffId) {
+  o = Orders.update(o.id, { claimed_by: staffId, claimed_at: Date.now(), status: o.kind === "order" ? "processing" : o.status });
+  await syncTicket(guild, o);
+  await refreshMessages(guild, o);
+  return o;
+}
+
+async function markPaid(guild, ch, o, staffId, how = "Verified") {
+  o = Orders.update(o.id, { status: "paid", verified_by: staffId, paid_at: Date.now() });
+  await settlePaymentMsg(ch, o, `✅ ${how} by <@${staffId}>`);
+  await syncTicket(guild, o);
+  await refreshMessages(guild, o);
+  return o;
+}
+
+async function completeOrder(guild, ch, o, staff) {
+  o = Orders.update(o.id, { status: "done", done_at: Date.now() });
+  await syncTicket(guild, o);
+  await refreshMessages(guild, o);
+  await ch.send({
+    content: `<@${o.user_id}>`,
+    embeds: [textEmbed("orderCompleted", {}, { accent: true, banner: true })],
+    components: [row(btn("vouch:start", "Leave a Vouch", ButtonStyle.Primary, "💙"))],
+  });
+  await logSend(guild, {
+    embeds: [
+      themed({ accent: true, thumb: false })
+        .setTitle("✦ Transaction Recorded")
+        .setDescription(
+          [
+            `**Order:** #${pad(o.number)} • ${o.type_label}`,
+            `**Customer:** <@${o.user_id}>`,
+            `**Robux:** ${rbx(o.robux)}`,
+            `**Total:** ${php(o.price)}`,
+            `**Processed by:** <@${o.claimed_by}> • **Verified by:** <@${o.verified_by}>`,
+            `**Completed by:** <@${staff.id}>`,
+          ].join("\n")
+        ),
+    ],
+  });
+  return o;
+}
+
+/* ═════════════ close / reopen / transcript ═════════════ */
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function makeTranscript(ch) {
+  const all = [];
+  let before;
+  while (all.length < 5000) {
+    const batch = await ch.messages.fetch({ limit: 100, before });
+    if (!batch.size) break;
+    all.push(...batch.values());
+    before = batch.last().id;
+  }
+  all.reverse();
+  const body = all
+    .map((m) => {
+      const emb = m.embeds
+        .map(
+          (e) =>
+            `<div class="e"><b>${esc(e.title || "")}</b><br>${esc(e.description || "").replace(/\n/g, "<br>")}${(e.fields || [])
+              .map((f) => `<br><b>${esc(f.name)}</b>: ${esc(f.value)}`)
+              .join("")}</div>`
+        )
+        .join("");
+      const att = [...m.attachments.values()]
+        .map((a) => (a.contentType?.startsWith("image/") ? `<br><img src="${esc(a.url)}">` : `<br><a href="${esc(a.url)}">${esc(a.name)}</a>`))
+        .join("");
+      return `<div class="m"><img class="av" src="${esc(m.author.displayAvatarURL({ size: 64 }))}"><div><b>${esc(m.author.tag)}</b> <span>${m.createdAt.toISOString()}</span><p>${esc(m.content).replace(/\n/g, "<br>")}</p>${emb}${att}</div></div>`;
+    })
+    .join("\n");
+  const html = `<!doctype html><meta charset="utf-8"><title>${esc(ch.name)}</title><style>
+body{background:#0B1739;color:#fff;font:14px system-ui;padding:24px;max-width:900px;margin:auto}
+h1{color:#87CEFA}.m{display:flex;gap:10px;margin:12px 0}.av{width:36px;height:36px;border-radius:50%}
+span{color:#87CEFA99;font-size:11px}p{margin:2px 0}.e{border-left:3px solid #87CEFA;padding:6px 10px;margin:4px 0;background:#ffffff10}
+img:not(.av){max-width:360px;border-radius:8px}a{color:#87CEFA}</style>
+<h1>♐ ${esc(ch.name)} — transcript</h1><p>${all.length} messages • generated ${new Date().toISOString()}</p>${body}`;
+  return { count: all.length, name: `transcript-${ch.name}.html`, buffer: Buffer.from(html, "utf8") };
+}
+
+async function logTranscript(guild, ch, o, by) {
+  const t = await makeTranscript(ch);
+  await logSend(guild, {
+    embeds: [
+      themed({ thumb: false })
+        .setTitle("📜・ Ticket Transcript")
+        .setDescription(
+          `**Ticket:** #${ch.name}\n**Customer:** <@${o.user_id}>\n**Status:** ${STATUS_TEXT[o.status] || "—"}\n**Messages:** ${t.count}\n**Requested by:** <@${by.id}>`
+        ),
+    ],
+    files: [new AttachmentBuilder(t.buffer, { name: t.name })],
+  });
+  return t;
+}
+
+async function closeTicket(guild, ch, o, by) {
+  await logTranscript(guild, ch, o, by);
+  o = Orders.update(o.id, { closed: 1 });
+  await ch.permissionOverwrites.edit(o.user_id, { SendMessages: false }).catch((e) => logErr("lock", e));
+  await refreshMessages(guild, o);
+  await ch.send({
+    embeds: [themed({ thumb: false }).setTitle("🔒・ Ticket Closed").setDescription(`Closed by <@${by.id}>.\nA transcript was saved to the logs.`)],
+    components: [row(btn("ticket:reopen", "Reopen", ButtonStyle.Success, "🔓"), btn("ticket:delete", "Delete Ticket", ButtonStyle.Danger, "🗑️"))],
+  });
+  return o;
+}
+
+async function reopenTicket(guild, ch, o) {
+  o = Orders.update(o.id, { closed: 0 });
+  await ch.permissionOverwrites.edit(o.user_id, { SendMessages: true }).catch((e) => logErr("unlock", e));
+  await refreshMessages(guild, o);
+  return o;
+}
+
+module.exports = {
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, detailsEmbeds, detailsRows, confirmEmbed, confirmRows,
+  getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
+  claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
+};
