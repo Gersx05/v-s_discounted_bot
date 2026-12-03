@@ -48,7 +48,10 @@ client.once(Events.ClientReady, async (c) => {
 client.on(Events.InteractionCreate, async (i) => {
   try {
     if (!i.guild) return;
-    if (i.isChatInputCommand()) {
+    if (i.isAutocomplete()) {
+      const c = commands.get(i.commandName);
+      if (c?.autocomplete) await c.autocomplete(i);
+    } else if (i.isChatInputCommand()) {
       const cmd = commands.get(i.commandName);
       if (cmd) await cmd.execute(i);
     } else if (i.isMessageComponent() || i.isModalSubmit()) {
