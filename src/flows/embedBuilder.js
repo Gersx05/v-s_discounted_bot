@@ -32,7 +32,7 @@ function publishRows(d) {
   const rows = [];
   if (d.panel) {
     const p = getCfg().panel;
-    rows.push(row(btn("panel:orders", p.orders.label, ButtonStyle.Primary, p.orders.emoji), btn("panel:reports", p.reports.label, ButtonStyle.Secondary, p.reports.emoji)));
+    rows.push(row(U.ubtn("panel_orders", "panel:orders", false, p.orders), U.ubtn("panel_reports", "panel:reports", false, p.reports)));
   }
   const links = d.buttons.slice(0, 5).map((b) => linkBtn(b.label, b.url, b.emoji || undefined));
   if (links.length) rows.push(row(...links));
@@ -41,6 +41,11 @@ function publishRows(d) {
 
 /** Read an existing bot message back into a draft (used by /embed edit and /panel edit). */
 function draftFromMessage(msg) {
+  const target = { channelId: msg.channelId, messageId: msg.id };
+  if (!msg.embeds[0]) {
+    const st = getKV(`msgdraft:${msg.id}`);
+    return st ? { ...blank(), ...st, target } : null;
+  }
   const d = blank();
   const e = msg.embeds[0];
   if (e) {
@@ -103,15 +108,24 @@ async function publish(i, d, channel, extra = {}) {
   const me = i.guild.members.me;
   if (!channel?.isTextBased() || !channel.permissionsFor(me).has([P.ViewChannel, P.SendMessages, P.EmbedLinks]))
     throw new Error("I can’t send embeds in that channel. Please give me **Send Messages** + **Embed Links** there.");
-  const payload = { embeds: [draftEmbed(d)], components: publishRows(d), ...extra };
+  const payload = { ...U.pack([draftEmbed(d)], publishRows(d), { content: extra.content }), ...(extra.allowedMentions ? { allowedMentions: extra.allowedMentions } : {}) };
+  const { target, channelId, ...data } = d;
+  let msg;
   if (d.target) {
     const tch = await i.guild.channels.fetch(d.target.channelId).catch(() => null);
-    const msg = tch && (await tch.messages.fetch(d.target.messageId).catch(() => null));
-    if (!msg) throw new Error("The original message no longer exists.");
-    if (msg.author.id !== i.client.user.id) throw new Error("I can only edit messages that I sent.");
-    return msg.edit({ embeds: payload.embeds, components: payload.components });
-  }
-  return channel.send(payload);
+    const old = tch && (await tch.messages.fetch(d.target.messageId).catch(() => null));
+    if (!old) throw new Error("The original message no longer exists.");
+    if (old.author.id !== i.client.user.id) throw new Error("I can only edit messages that I sent.");
+    try {
+      msg = await old.edit({ embeds: payload.embeds, components: payload.components, flags: payload.flags });
+    } catch {
+      // The layout style changed since it was posted — post a fresh copy and remove the old one.
+      msg = await old.channel.send(payload);
+      await old.delete().catch(() => {});
+    }
+  } else msg = await channel.send(payload);
+  setKV(`msgdraft:${msg.id}`, data); // lets /embed edit and /panel edit reopen container-style messages
+  return msg;
 }
 
 /* ═════════════ interaction handler ═════════════ */

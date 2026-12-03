@@ -101,4 +101,26 @@ const VARS_HINT = {
   ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}", vouchPost: "{n} {shop}",
 };
 
-module.exports = { SHOP, DEFAULT_TEXTS, DEFAULT_ORDER_TYPES, TEXT_KEYS: Object.keys(DEFAULT_TEXTS), SAMPLE, VARS_HINT };
+const DEFAULT_BUTTONS = {
+  fillform: { label: "Fill Out Order Form", emoji: "📝", style: "primary" },
+  editdetails: { label: "Edit Details", emoji: "✏️", style: "secondary" },
+  claim: { label: "Claim Order", emoji: "📋", style: "primary" },
+  setprice: { label: "Set Price & Confirm", emoji: "💰", style: "primary" },
+  claimed: { label: "Claimed", emoji: "✅", style: "secondary" },
+  claimreport: { label: "Claim Report", emoji: "📋", style: "primary" },
+  close: { label: "Close Ticket", emoji: "🔒", style: "danger" },
+  reopen: { label: "Reopen", emoji: "🔓", style: "success" },
+  delete: { label: "Delete Ticket", emoji: "🗑️", style: "danger" },
+  pay: { label: "Proceed to Payment", emoji: "💳", style: "success" },
+  copy: { label: "Copy Payment Details", emoji: "📋", style: "secondary" },
+  proof: { label: "Submit Payment Proof", emoji: "📸", style: "primary" },
+  verify: { label: "Verify Payment", emoji: "✅", style: "success" },
+  reject: { label: "Reject Payment", emoji: "❌", style: "danger" },
+  vouch: { label: "Leave a Vouch", emoji: "💙", style: "primary" },
+  panel_orders: { label: "Orders", emoji: "🛒", style: "primary" },
+  panel_reports: { label: "Reports", emoji: "📋", style: "secondary" },
+  ordertype: { label: "RBX Plus", emoji: "💎", style: "primary" },
+};
+const BUTTON_KEYS = Object.keys(DEFAULT_BUTTONS);
+
+module.exports = { DEFAULT_BUTTONS, BUTTON_KEYS, SHOP, DEFAULT_TEXTS, DEFAULT_ORDER_TYPES, TEXT_KEYS: Object.keys(DEFAULT_TEXTS), SAMPLE, VARS_HINT };

@@ -14,11 +14,9 @@ const H = {};
 /* ═════════════ PANEL → ORDER TYPE → TICKET ═════════════ */
 H["panel:orders"] = async (i) => {
   const types = getCfg().orderTypes.slice(0, 5);
-  await i.reply({
-    embeds: [textEmbed("orderSelect", { user: `<@${i.user.id}>` })],
-    components: [row(...types.map((t) => btn(`otype:${t.id}`, t.label, ButtonStyle.Primary, t.emoji || "🛒")))],
-    flags: EPH,
-  });
+  await i.reply(
+    U.pack([textEmbed("orderSelect", { user: `<@${i.user.id}>` })], [row(...types.map((t) => U.ubtn("ordertype", `otype:${t.id}`, false, { label: t.label, emoji: t.emoji || "🛒" })))], { ephemeral: true })
+  );
 };
 H.otype = async (i) => {
   const type = getCfg().orderTypes.find((t) => t.id === i.customId.split(":")[1]);
@@ -55,6 +53,13 @@ async function createTicket(i, kind, type, cfg) {
   return { order, channel };
 }
 
+/** Report ticket welcome card — rebuilt from data so it can switch to "Claimed". */
+function reportCard(o) {
+  const e = textEmbed("reportWelcome", { user: `<@${o.user_id}>` }, { accent: true, banner: true });
+  if (o.claimed_by) e.addFields({ name: "Handled By", value: `<@${o.claimed_by}>` });
+  return U.pack([e], [row(o.claimed_by ? U.ubtn("claimed", "report:claim", true) : U.ubtn("claimreport", "report:claim"), U.ubtn("close", "ticket:close"))]);
+}
+
 async function openTicket(i, kind, type) {
   const cfg = getCfg();
   if (!cfg.categories.opened) return notify(i, errEmbed("The shop isn’t fully set up yet. Please ask an admin to run `/setup`."));
@@ -70,21 +75,12 @@ async function openTicket(i, kind, type) {
 
   const welcome =
     kind === "order"
-      ? {
-          embeds: [textEmbed("orderWelcome", { user: `<@${i.user.id}>`, method: type.label }, { accent: true, banner: true })],
-          components: [row(btn("order:form", "Fill Out Order Form", ButtonStyle.Primary, "📝"))],
-        }
-      : {
-          embeds: [textEmbed("reportWelcome", { user: `<@${i.user.id}>` }, { accent: true, banner: true })],
-          components: [row(btn("report:claim", "Claim Report", ButtonStyle.Primary, "📋"), btn("ticket:close", "Close Ticket", ButtonStyle.Danger, "🔒"))],
-        };
+      ? U.pack([textEmbed("orderWelcome", { user: `<@${i.user.id}>`, method: type.label }, { accent: true, banner: true })], [row(U.ubtn("fillform", "order:form"))])
+      : reportCard(order);
   const msg = await channel.send(welcome);
   Orders.update(order.id, { details_msg_id: msg.id });
 
-  await i.editReply({
-    embeds: [textEmbed(kind === "order" ? "ticketCreated" : "reportCreated", { ticket: `<#${channel.id}>` }, { accent: true })],
-    components: [row(linkBtn("Open Ticket", channel.url, "🎫"))],
-  });
+  await i.editReply(U.pack([textEmbed(kind === "order" ? "ticketCreated" : "reportCreated", { ticket: `<#${channel.id}>` }, { accent: true })], [row(linkBtn("Open Ticket", channel.url, "🎫"))]));
 }
 
 /* ═════════════ ORDER FORM (customer) ═════════════ */
@@ -127,7 +123,7 @@ H["order:mform"] = async (i) => {
   }
   const rf = fields.find((f) => C.isRobux(f.label));
   const upd = Orders.update(o.id, { fields, robux: rf ? parseInt0(rf.value) : null, details_msg_id: i.message?.id || o.details_msg_id });
-  await i.update({ embeds: C.detailsEmbeds(upd), components: C.detailsRows(upd) });
+  await i.update(C.detailsPayload(upd));
   if (upd.confirm_msg_id) await C.refreshMessages(i.guild, upd);
 };
 
@@ -175,9 +171,8 @@ H["report:claim"] = async (i) => {
   const o = await C.need(i, { staff: true, kind: "report", notClosed: true });
   if (!o) return;
   if (o.claimed_by) return deny(i, `Already claimed by <@${o.claimed_by}>.`);
-  Orders.update(o.id, { claimed_by: i.user.id, claimed_at: Date.now() });
-  const e = EmbedBuilder.from(i.message.embeds[0]).addFields({ name: "Handled By", value: `<@${i.user.id}>` });
-  await i.update({ embeds: [e], components: [row(btn("report:claim", "Claimed", ButtonStyle.Secondary, "✅", true), btn("ticket:close", "Close Ticket", ButtonStyle.Danger, "🔒"))] });
+  const upd = Orders.update(o.id, { claimed_by: i.user.id, claimed_at: Date.now() });
+  await i.update(reportCard(upd));
 };
 
 /* ═════════════ CLOSE / REOPEN / DELETE ═════════════ */
@@ -204,7 +199,7 @@ H["ticket:delete"] = async (i) => {
 };
 
 /* ═════════════ PAYMENT ═════════════ */
-function paymentPayload(o) {
+function paymentPayload(o, { preview = false } = {}) {
   const p = getCfg().payment;
   if (!p.name || !p.number) return null;
   const t = U.getText("payment");
@@ -220,10 +215,7 @@ function paymentPayload(o) {
     files.push(new AttachmentBuilder(p.qr, { name }));
     e.setImage(`attachment://${name}`);
   }
-  return {
-    embeds: [e], files,
-    components: [row(btn("pay:copy", "Copy Payment Details", ButtonStyle.Secondary, "📋"), btn("pay:proof", "Submit Payment Proof", ButtonStyle.Primary, "📸"))],
-  };
+  return U.pack([e], preview ? [] : [row(U.ubtn("copy", "pay:copy"), U.ubtn("proof", "pay:proof"))], { files });
 }
 
 H["pay:start"] = async (i) => {
@@ -231,7 +223,7 @@ H["pay:start"] = async (i) => {
   if (!o) return;
   const payload = paymentPayload(o);
   if (!payload) return deny(i, "Payment details haven’t been configured yet. Please ping a staff member.");
-  await i.reply({ ...payload, flags: EPH });
+  await i.reply({ ...payload, flags: (payload.flags || 0) | EPH });
 };
 
 H["pay:copy"] = async (i) => {
@@ -271,7 +263,7 @@ async function submitProof(i, o, att, userMsg) {
   e.setImage(`attachment://${name}`);
   const sent = await i.channel.send({
     embeds: [e], files: [new AttachmentBuilder(buf, { name })],
-    components: [row(btn("pay:verify", "Verify Payment", ButtonStyle.Success, "✅"), btn("pay:reject", "Reject Payment", ButtonStyle.Danger, "❌"))],
+    components: [row(U.ubtn("verify", "pay:verify"), U.ubtn("reject", "pay:reject"))],
   });
   Orders.update(o.id, { payment_msg_id: sent.id });
   if (userMsg) await userMsg.delete().catch(() => {});

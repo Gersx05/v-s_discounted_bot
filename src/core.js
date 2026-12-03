@@ -77,20 +77,22 @@ function detailsEmbeds(o) {
 function detailsRows(o) {
   const claim =
     o.status === "open"
-      ? btn("order:claim", "Claim Order", ButtonStyle.Primary, "📋", !!o.closed)
+      ? U.ubtn("claim", "order:claim", !!o.closed)
       : o.status === "processing"
-      ? btn("order:claim", "Set Price & Confirm", ButtonStyle.Primary, "💰", !!o.closed)
-      : btn("order:claim", "Claimed", ButtonStyle.Secondary, "✅", true);
+      ? U.ubtn("setprice", "order:claim", !!o.closed)
+      : U.ubtn("claimed", "order:claim", true);
   const editable = ["open", "processing", "awaiting_payment"].includes(o.status) && !o.closed;
-  return [row(claim, btn("order:form", "Edit Details", ButtonStyle.Secondary, "✏️", !editable), btn("ticket:close", "Close Ticket", ButtonStyle.Danger, "🔒", !!o.closed))];
+  return [row(claim, U.ubtn("editdetails", "order:form", !editable), U.ubtn("close", "ticket:close", !!o.closed))];
 }
 
 function confirmEmbed(o) {
   return textEmbed("orderConfirmed", orderVars(o), { accent: true });
 }
 const confirmRows = (o) => [
-  row(btn("pay:start", "Proceed to Payment", ButtonStyle.Success, "💳", !(o.status === "awaiting_payment" && !o.closed))),
+  row(U.ubtn("pay", "pay:start", !(o.status === "awaiting_payment" && !o.closed))),
 ];
+const detailsPayload = (o) => U.pack(detailsEmbeds(o), detailsRows(o));
+const confirmPayload = (o) => U.pack([confirmEmbed(o)], confirmRows(o));
 
 /* ═════════════ channel plumbing ═════════════ */
 const getChannel = (guild, o) => guild.channels.fetch(o.channel_id).catch(() => null);
@@ -129,12 +131,12 @@ async function refreshMessages(guild, o) {
     const m = await ch.messages.fetch(id).catch(() => null);
     if (m) await m.edit(payload).catch((e) => logErr("refresh", e));
   };
-  if (o.kind === "order" && o.fields.length) await edit(o.details_msg_id, { embeds: detailsEmbeds(o), components: detailsRows(o) });
-  if (o.confirm_msg_id) await edit(o.confirm_msg_id, { embeds: [confirmEmbed(o)], components: confirmRows(o) });
+  if (o.kind === "order" && o.fields.length) await edit(o.details_msg_id, detailsPayload(o));
+  if (o.confirm_msg_id) await edit(o.confirm_msg_id, confirmPayload(o));
 }
 
 async function postConfirm(ch, o) {
-  const payload = { embeds: [confirmEmbed(o)], components: confirmRows(o) };
+  const payload = confirmPayload(o);
   const old = o.confirm_msg_id ? await ch.messages.fetch(o.confirm_msg_id).catch(() => null) : null;
   if (old) return old.edit(payload);
   const m = await ch.send(payload);
@@ -178,11 +180,7 @@ async function completeOrder(guild, ch, o, staff) {
   o = Orders.update(o.id, { status: "done", done_at: Date.now() });
   await syncTicket(guild, o);
   await refreshMessages(guild, o);
-  await ch.send({
-    content: `<@${o.user_id}>`,
-    embeds: [textEmbed("orderCompleted", {}, { accent: true, banner: true })],
-    components: [row(btn("vouch:start", "Leave a Vouch", ButtonStyle.Primary, "💙"))],
-  });
+  await ch.send(U.pack([textEmbed("orderCompleted", {}, { accent: true, banner: true })], [row(U.ubtn("vouch", "vouch:start"))], { content: `<@${o.user_id}>` }));
   await logSend(guild, {
     embeds: [
       themed({ accent: true, thumb: false })
@@ -262,7 +260,7 @@ async function closeTicket(guild, ch, o, by) {
   await refreshMessages(guild, o);
   await ch.send({
     embeds: [themed({ thumb: false }).setTitle("🔒・ Ticket Closed").setDescription(`Closed by <@${by.id}>.\nA transcript was saved to the logs.`)],
-    components: [row(btn("ticket:reopen", "Reopen", ButtonStyle.Success, "🔓"), btn("ticket:delete", "Delete Ticket", ButtonStyle.Danger, "🗑️"))],
+    components: [row(U.ubtn("reopen", "ticket:reopen"), U.ubtn("delete", "ticket:delete"))],
   });
   return o;
 }
@@ -275,7 +273,7 @@ async function reopenTicket(guild, ch, o) {
 }
 
 module.exports = {
-  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, detailsEmbeds, detailsRows, confirmEmbed, confirmRows,
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
   getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
   claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
 };

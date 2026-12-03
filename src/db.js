@@ -59,6 +59,8 @@ const DEFAULTS = {
   orderTypes: DEFAULT_ORDER_TYPES,
   vouchOffset: 0,
   texts: {},
+  buttons: {},
+  ui: { mode: "embed" },
 };
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);

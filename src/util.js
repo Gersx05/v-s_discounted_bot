@@ -11,7 +11,8 @@ const {
   TextInputStyle,
 } = require("discord.js");
 const { getCfg } = require("./db");
-const { SHOP, DEFAULT_TEXTS } = require("./theme");
+const D = require("discord.js");
+const { SHOP, DEFAULT_TEXTS, DEFAULT_BUTTONS } = require("./theme");
 
 const EPH = MessageFlags.Ephemeral;
 
@@ -128,6 +129,78 @@ function modal(id, title, inputs) {
   return m;
 }
 
+
+/* ───────────── customizable buttons ───────────── */
+const EMOJI_RE = /^(?:<a?:\w{2,32}:\d{15,25}>|(?:\p{Extended_Pictographic}|\p{Regional_Indicator})[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\u20E3\p{Regional_Indicator}]*)$/u;
+const validEmoji = (s) => EMOJI_RE.test(String(s || "").trim());
+const parseEmoji = (s) => {
+  const m = /^<(a?):(\w+):(\d+)>$/.exec(String(s).trim());
+  return m ? { animated: !!m[1], name: m[2], id: m[3] } : String(s).trim();
+};
+const BSTYLE = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger };
+/** A button whose label / emoji / color can be changed from Discord with /settings button. */
+function ubtn(key, customId, disabled = false, fb = {}) {
+  const d = { ...DEFAULT_BUTTONS[key], ...fb, ...(getCfg().buttons?.[key] || {}) };
+  const b = new ButtonBuilder().setCustomId(customId).setStyle(BSTYLE[d.style] || ButtonStyle.Secondary).setDisabled(disabled);
+  const em = d.emoji && validEmoji(d.emoji) ? parseEmoji(d.emoji) : null;
+  if (d.label) b.setLabel(String(d.label).slice(0, 80));
+  if (em) b.setEmoji(em);
+  if (!d.label && !em) b.setLabel("Button");
+  return b;
+}
+
+/* ───────────── message layout: classic embeds OR container cards (Components V2) ───────────── */
+const supportsV2 = () =>
+  ["ContainerBuilder", "TextDisplayBuilder", "SeparatorBuilder", "MediaGalleryBuilder", "MediaGalleryItemBuilder", "SectionBuilder", "ThumbnailBuilder"].every((k) => typeof D[k] === "function") &&
+  !!MessageFlags.IsComponentsV2;
+const useV2 = () => supportsV2() && getCfg().ui?.mode === "container";
+
+function toContainer(e, rows) {
+  const j = e.toJSON ? e.toJSON() : e;
+  const c = new D.ContainerBuilder();
+  if (j.color != null) c.setAccentColor(j.color);
+  const gallery = (url) => new D.MediaGalleryBuilder().addItems(new D.MediaGalleryItemBuilder().setURL(url));
+  const img = j.image?.url;
+  const attached = img && img.startsWith("attachment://");
+  if (img && !attached) c.addMediaGalleryComponents(gallery(img)); // banners sit on top
+  const lines = [];
+  if (j.title) lines.push(`## ${j.title}`);
+  if (j.description) lines.push(j.description);
+  for (const f of j.fields || []) lines.push(`**${f.name}**\n${f.value}`);
+  const td = new D.TextDisplayBuilder().setContent(lines.join("\n\n").slice(0, 3500) || "\u200b");
+  if (j.thumbnail?.url)
+    c.addSectionComponents(new D.SectionBuilder().addTextDisplayComponents(td).setThumbnailAccessory(new D.ThumbnailBuilder().setURL(j.thumbnail.url)));
+  else c.addTextDisplayComponents(td);
+  if (attached) c.addMediaGalleryComponents(gallery(img)); // QR / receipts sit below the text
+  if (j.footer?.text) c.addTextDisplayComponents(new D.TextDisplayBuilder().setContent(`-# ${j.footer.text}`));
+  if (rows.length) {
+    c.addSeparatorComponents(new D.SeparatorBuilder().setDivider(true).setSpacing(D.SeparatorSpacingSize.Small));
+    c.addActionRowComponents(...rows);
+  }
+  return c;
+}
+
+/** Turns embeds + button rows into a send/edit payload in the active layout mode. */
+function pack(embeds, rows = [], o = {}) {
+  const out = {};
+  if (o.files?.length) out.files = o.files;
+  const eph = o.ephemeral ? EPH : 0;
+  if (!useV2()) {
+    out.embeds = embeds;
+    out.components = rows;
+    if (o.content) out.content = o.content;
+    if (eph) out.flags = eph;
+    return out;
+  }
+  const comps = [];
+  if (o.content) comps.push(new D.TextDisplayBuilder().setContent(o.content));
+  embeds.forEach((e, idx) => comps.push(toContainer(e, idx === embeds.length - 1 ? rows : [])));
+  if (!embeds.length) comps.push(...rows);
+  out.components = comps;
+  out.flags = eph | MessageFlags.IsComponentsV2;
+  return out;
+}
+
 /* One-at-a-time queue so ticket numbers are gap-free even when two people click at once */
 let chain = Promise.resolve();
 const withLock = (fn) => {
@@ -139,5 +212,5 @@ const withLock = (fn) => {
 module.exports = {
   SHOP, EPH, pad, php, rbx, sanitize, isUrl, parseInt0, parsePrice, validHex, parseColor, hexOf, nl, logErr,
   isAdmin, isStaff, themed, getText, textEmbed, applyStyle, errEmbed, okEmbed, notify, deny, success,
-  btn, linkBtn, row, modal, withLock, ButtonStyle,
+  btn, linkBtn, row, modal, withLock, ButtonStyle, ubtn, pack, validEmoji, supportsV2, useV2,
 };

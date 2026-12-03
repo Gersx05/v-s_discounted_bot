@@ -47,8 +47,9 @@ const embed = {
     if (sub === "edit") {
       const msg = await findMessage(i);
       if (!msg) return;
-      if (!msg.embeds[0]) return deny(i, "That message has no embed.");
-      return E.startEditor(i, E.draftFromMessage(msg));
+      const d = E.draftFromMessage(msg);
+      if (!d) return deny(i, "I can’t read that message back. Only embeds, or messages I published with the embed studio, can be edited.");
+      return E.startEditor(i, d);
     }
     if (sub === "preview") {
       const name = i.options.getString("template");
@@ -118,6 +119,7 @@ const panel = {
     const msg = await findMessage(i);
     if (!msg) return;
     const d = E.draftFromMessage(msg);
+    if (!d) return deny(i, "I can’t read that panel back. Use `/panel setup` to publish a new one.");
     d.panel = true;
     return E.startEditor(i, d);
   }),

@@ -4,7 +4,7 @@ const path = require("path");
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
 const { DATA_DIR, getCfg, setCfg, Orders } = require("../db");
 const U = require("../util");
-const { TEXT_KEYS, DEFAULT_TEXTS } = require("../theme");
+const { TEXT_KEYS, DEFAULT_TEXTS, BUTTON_KEYS, DEFAULT_BUTTONS } = require("../theme");
 const C = require("../core");
 const { EPH, php, rbx, themed, okEmbed, deny, success, isAdmin, isStaff, validHex, isUrl, nl, parseInt0 } = U;
 
@@ -60,6 +60,21 @@ const settings = {
         .addStringOption((o) => o.setName("orders_emoji").setDescription("Orders button emoji"))
         .addStringOption((o) => o.setName("reports_label").setDescription("Reports button label"))
         .addStringOption((o) => o.setName("reports_emoji").setDescription("Reports button emoji"))
+    )
+    .addSubcommand((s) =>
+      s.setName("button").setDescription("🔘 Customize any bot button: text, emoji and color")
+        .addStringOption((o) => o.setName("key").setDescription("Which button").setRequired(true).addChoices(...BUTTON_KEYS.map((k) => ({ name: `${k} — ${DEFAULT_BUTTONS[k].label}`.slice(0, 100), value: k }))))
+        .addStringOption((o) => o.setName("label").setDescription("Button text (type none for an icon-only button)").setMaxLength(80))
+        .addStringOption((o) => o.setName("emoji").setDescription("Emoji or server emoji like <:name:123…> (none = remove)"))
+        .addStringOption((o) => o.setName("style").setDescription("Button color").addChoices({ name: "Blue", value: "primary" }, { name: "Gray", value: "secondary" }, { name: "Green", value: "success" }, { name: "Red", value: "danger" }))
+    )
+    .addSubcommand((s) =>
+      s.setName("button-reset").setDescription("Restore a button’s default look")
+        .addStringOption((o) => o.setName("key").setDescription("Which button").setRequired(true).addChoices(...BUTTON_KEYS.map((k) => ({ name: k, value: k }))))
+    )
+    .addSubcommand((s) =>
+      s.setName("style").setDescription("🪄 Message layout: classic embeds or modern container cards")
+        .addStringOption((o) => o.setName("mode").setDescription("Layout").setRequired(true).addChoices({ name: "Classic embeds", value: "embed" }, { name: "Container cards (banner, text, divider, buttons)", value: "container" }))
     )
     .addSubcommand((s) =>
       s.setName("role").setDescription("Add or remove a staff/admin role")
@@ -136,6 +151,34 @@ const settings = {
         if (o.getString("reports_emoji")) c.panel.reports.emoji = o.getString("reports_emoji");
       });
       return success(i, "Panel buttons updated. Use `/panel edit` on your panel message to apply them.");
+    }
+    if (sub === "button") {
+      const key = i.options.getString("key");
+      const label = i.options.getString("label"), emoji = i.options.getString("emoji"), style = i.options.getString("style");
+      if (label == null && emoji == null && style == null) return deny(i, "Give at least one of `label`, `emoji` or `style`.");
+      if (emoji && emoji.toLowerCase() !== "none" && !U.validEmoji(emoji))
+        return deny(i, "That doesn’t look like a valid emoji. Use a normal emoji, or a server emoji like `<:name:123456789012345678>` (type `\\:name:` in Discord to copy it).");
+      if (key === "ordertype" && (label != null || emoji != null)) return deny(i, "Order-type names and emojis come from `/form set`. Only `style` can be changed here.");
+      setCfg((c) => {
+        const b = (c.buttons[key] = c.buttons[key] || {});
+        if (label != null) b.label = label.toLowerCase() === "none" ? "" : label.trim();
+        if (emoji != null) b.emoji = emoji.toLowerCase() === "none" ? "" : emoji.trim();
+        if (style) b.style = style;
+      });
+      return i.reply({ embeds: [okEmbed("Saved! New and refreshed messages use it right away. Preview:")], components: [U.row(U.ubtn(key, "noop:preview", true))], flags: EPH });
+    }
+    if (sub === "button-reset") {
+      setCfg((c) => { delete c.buttons[i.options.getString("key")]; });
+      return success(i, "Button restored to its default look.");
+    }
+    if (sub === "style") {
+      const mode = i.options.getString("mode");
+      if (mode === "container" && !U.supportsV2())
+        return deny(i, "This bot’s discord.js version is too old for container cards. Run `npm install discord.js@latest`, push, and redeploy first.");
+      setCfg((c) => { c.ui.mode = mode; });
+      return success(i, mode === "container"
+        ? "Container cards are **on** for new messages.\n-# Tickets already open keep their old look, so switch between orders, not during them."
+        : "Classic embeds are **on** for new messages.");
     }
     if (sub === "role") {
       const type = i.options.getString("type"), add = i.options.getString("action") === "add", role = i.options.getRole("role");
@@ -238,8 +281,8 @@ const payment = {
     const p = getCfg().payment;
     if (!p.name) return deny(i, "No payment account yet — use `/payment setup`.");
     const { paymentPayload } = require("../flows/orders");
-    const payload = paymentPayload({ number: 0, price: 250 });
-    return i.reply({ ...payload, components: [], flags: EPH });
+    const payload = paymentPayload({ number: 0, price: 250 }, { preview: true });
+    return i.reply({ ...payload, flags: (payload.flags || 0) | EPH });
   }),
 };
 
