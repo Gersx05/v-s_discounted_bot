@@ -1,0 +1,323 @@
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
+const { DATA_DIR, getCfg, setCfg, Orders } = require("../db");
+const U = require("../util");
+const { TEXT_KEYS, DEFAULT_TEXTS } = require("../theme");
+const C = require("../core");
+const { EPH, php, rbx, themed, okEmbed, deny, success, isAdmin, isStaff, validHex, isUrl, nl, parseInt0 } = U;
+
+const ADMIN = PermissionFlagsBits.Administrator;
+const guard = (fn) => async (i) => {
+  if (!isAdmin(i.member)) return deny(i, "Only **admins** can use this command.");
+  return fn(i);
+};
+const base = (name, desc) => new SlashCommandBuilder().setName(name).setDescription(desc).setDMPermission(false).setDefaultMemberPermissions(ADMIN);
+
+/* ───────── /setup ───────── */
+const setup = {
+  data: base("setup", "♐ Interactive first-time setup"),
+  execute: guard((i) => i.reply({ ...require("../flows/setup").home(), flags: EPH })),
+};
+
+/* ───────── /settings ───────── */
+const settings = {
+  data: base("settings", "⚙️ View and manage bot settings")
+    .addSubcommand((s) => s.setName("view").setDescription("Show all current settings"))
+    .addSubcommand((s) =>
+      s.setName("theme").setDescription("Change colors, footer and images")
+        .addStringOption((o) => o.setName("color").setDescription("Main embed color hex (default #0B1739)"))
+        .addStringOption((o) => o.setName("accent").setDescription("Accent color hex (default #87CEFA)"))
+        .addStringOption((o) => o.setName("footer").setDescription("Footer text"))
+        .addStringOption((o) => o.setName("footer_icon").setDescription("Footer icon URL (or none)"))
+        .addStringOption((o) => o.setName("thumbnail").setDescription("Default thumbnail URL (or none)"))
+        .addStringOption((o) => o.setName("banner").setDescription("Default banner/header image URL (or none)"))
+    )
+    .addSubcommand((s) =>
+      s.setName("naming").setDescription("Ticket name format per status")
+        .addStringOption((o) => o.setName("status").setDescription("Which status").setRequired(true).addChoices(
+          { name: "Opened", value: "opened" }, { name: "Claimed / Processing", value: "claimed" }, { name: "Paid", value: "paid" }, { name: "Done", value: "done" }, { name: "Report", value: "report" }))
+        .addStringOption((o) => o.setName("format").setDescription("Use {user} and {num}, e.g. order-{user}-{num}").setRequired(true))
+    )
+    .addSubcommand((s) =>
+      s.setName("text").setDescription("Edit the wording of a bot embed ({shop} {user} {method} {ticket} {n})")
+        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
+        .addStringOption((o) => o.setName("title").setDescription("New title"))
+        .addStringOption((o) => o.setName("description").setDescription("New description (use \\n for new lines)"))
+    )
+    .addSubcommand((s) =>
+      s.setName("edit").setDescription("✏️ Full embed editor: text, color, images & footer (with live preview)")
+        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
+    )
+    .addSubcommand((s) =>
+      s.setName("text-reset").setDescription("Restore an embed’s default wording")
+        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
+    )
+    .addSubcommand((s) =>
+      s.setName("panel").setDescription("Customize the panel button labels/emojis")
+        .addStringOption((o) => o.setName("orders_label").setDescription("Orders button label"))
+        .addStringOption((o) => o.setName("orders_emoji").setDescription("Orders button emoji"))
+        .addStringOption((o) => o.setName("reports_label").setDescription("Reports button label"))
+        .addStringOption((o) => o.setName("reports_emoji").setDescription("Reports button emoji"))
+    )
+    .addSubcommand((s) =>
+      s.setName("role").setDescription("Add or remove a staff/admin role")
+        .addStringOption((o) => o.setName("type").setDescription("Role type").setRequired(true).addChoices({ name: "Staff", value: "staff" }, { name: "Admin", value: "admin" }))
+        .addStringOption((o) => o.setName("action").setDescription("Add or remove").setRequired(true).addChoices({ name: "Add", value: "add" }, { name: "Remove", value: "remove" }))
+        .addRoleOption((o) => o.setName("role").setDescription("The role").setRequired(true))
+    ),
+  execute: guard(async (i) => {
+    const sub = i.options.getSubcommand();
+    if (sub === "view") {
+      const c = getCfg();
+      const ch = (id) => (id ? `<#${id}>` : "*not set*");
+      const roles = (a) => (a.length ? a.map((r) => `<@&${r}>`).join(" ") : "*none*");
+      return i.reply({
+        flags: EPH,
+        embeds: [
+          themed({ accent: true, thumb: false }).setTitle("⚙️・ Settings").addFields(
+            { name: "Categories", value: `Opened ${ch(c.categories.opened)}\nClaimed ${ch(c.categories.claimed)}\nPaid ${ch(c.categories.paid)}\nDone ${ch(c.categories.done)}\nReports ${ch(c.categories.reports)}` },
+            { name: "Channels", value: `Logs ${ch(c.channels.logs)}\nVouches ${ch(c.channels.vouch)}`, inline: true },
+            { name: "Roles", value: `Staff ${roles(c.roles.staff)}\nAdmin ${roles(c.roles.admin)}`, inline: true },
+            { name: "Payment", value: c.payment.name ? `${c.payment.method} • ${c.payment.name} • ${c.payment.number}\nQR: ${c.payment.qr ? "✅" : "❌"}` : "*not set*" },
+            { name: "Ticket names", value: Object.entries(c.naming).map(([k, v]) => `\`${k}\` → \`${v}\``).join("\n") },
+            { name: "Order types", value: c.orderTypes.map((t) => `${t.emoji} **${t.label}** (\`${t.id}\`)`).join("\n") },
+            { name: "Theme", value: `Color \`${c.theme.color}\` • Accent \`${c.theme.accent}\`\nFooter: ${c.theme.footer}` }
+          ),
+        ],
+      });
+    }
+    if (sub === "theme") {
+      const o = i.options;
+      for (const k of ["color", "accent"]) if (o.getString(k) && !validHex(o.getString(k))) return deny(i, `\`${k}\` must be a hex code like \`#87CEFA\`.`);
+      for (const k of ["footer_icon", "thumbnail", "banner"]) {
+        const v = o.getString(k);
+        if (v && v.toLowerCase() !== "none" && !isUrl(v)) return deny(i, `\`${k}\` must be an image URL (or \`none\`).`);
+      }
+      setCfg((c) => {
+        const set = (key, opt) => {
+          const v = o.getString(opt);
+          if (v != null) c.theme[key] = v.toLowerCase() === "none" ? "" : v;
+        };
+        set("color", "color"); set("accent", "accent"); set("footer", "footer");
+        set("footerIcon", "footer_icon"); set("thumbnail", "thumbnail"); set("banner", "banner");
+      });
+      return success(i, "Theme updated! New embeds will use it right away.\n-# Tip: use permanent image links (Imgur, GitHub, your own host) — Discord CDN links expire.");
+    }
+    if (sub === "naming") {
+      const f = i.options.getString("format").toLowerCase();
+      if (!f.includes("{num}")) return deny(i, "The format must include `{num}` so ticket numbers stay unique.");
+      setCfg((c) => (c.naming[i.options.getString("status")] = f));
+      return success(i, `Naming format saved: \`${f}\``);
+    }
+    if (sub === "edit") return i.reply({ ...require("../flows/templates").view(i.options.getString("key")), flags: EPH });
+    if (sub === "text") {
+      const key = i.options.getString("key");
+      const t = i.options.getString("title"), d = i.options.getString("description");
+      if (!t && !d) return deny(i, "Provide a new `title` and/or `description`.");
+      setCfg((c) => {
+        c.texts[key] = c.texts[key] || {};
+        if (t) c.texts[key].title = t.toLowerCase() === "none" ? "" : t;
+        if (d) c.texts[key].description = nl(d);
+      });
+      return success(i, `Updated the **${key}** embed text.`);
+    }
+    if (sub === "text-reset") {
+      setCfg((c) => delete c.texts[i.options.getString("key")]);
+      return success(i, "Restored the default wording.");
+    }
+    if (sub === "panel") {
+      const o = i.options;
+      setCfg((c) => {
+        if (o.getString("orders_label")) c.panel.orders.label = o.getString("orders_label").slice(0, 80);
+        if (o.getString("orders_emoji")) c.panel.orders.emoji = o.getString("orders_emoji");
+        if (o.getString("reports_label")) c.panel.reports.label = o.getString("reports_label").slice(0, 80);
+        if (o.getString("reports_emoji")) c.panel.reports.emoji = o.getString("reports_emoji");
+      });
+      return success(i, "Panel buttons updated. Use `/panel edit` on your panel message to apply them.");
+    }
+    if (sub === "role") {
+      const type = i.options.getString("type"), add = i.options.getString("action") === "add", role = i.options.getRole("role");
+      setCfg((c) => {
+        const set = new Set(c.roles[type]);
+        add ? set.add(role.id) : set.delete(role.id);
+        c.roles[type] = [...set];
+      });
+      return success(i, `${add ? "Added" : "Removed"} ${role} ${add ? "to" : "from"} **${type}** roles.`);
+    }
+  }),
+};
+
+/* ───────── /form (order types + forms) ───────── */
+const form = {
+  data: base("form", "📝 Customize order types and their forms")
+    .addSubcommand((s) => s.setName("view").setDescription("Show all order types"))
+    .addSubcommand((s) =>
+      s.setName("set").setDescription("Create or update an order type")
+        .addStringOption((o) => o.setName("id").setDescription("Short id, e.g. plus or gift").setRequired(true))
+        .addStringOption((o) => o.setName("label").setDescription("Button/display name, e.g. RBX Plus"))
+        .addStringOption((o) => o.setName("emoji").setDescription("Button emoji"))
+        .addStringOption((o) => o.setName("header").setDescription("Header shown on the order form result"))
+        .addStringOption((o) => o.setName("fields").setDescription("Up to 4 comma-separated fields; one must contain “Robux”"))
+    )
+    .addSubcommand((s) => s.setName("remove").setDescription("Remove an order type").addStringOption((o) => o.setName("id").setDescription("Order type id").setRequired(true))),
+  execute: guard(async (i) => {
+    const sub = i.options.getSubcommand();
+    const types = getCfg().orderTypes;
+    if (sub === "view")
+      return i.reply({
+        flags: EPH,
+        embeds: [themed({ accent: true, thumb: false }).setTitle("📝・ Order Types").setDescription(types.map((t) => `${t.emoji} **${t.label}** (\`${t.id}\`)\n♐︎・${t.header}\n${t.form.map((f) => `✦ ${f}`).join("\n")}`).join("\n\n"))],
+      });
+    const id = i.options.getString("id").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+    if (!id) return deny(i, "Invalid id.");
+    if (sub === "remove") {
+      if (types.length <= 1) return deny(i, "You need at least one order type.");
+      if (!types.some((t) => t.id === id)) return deny(i, "No order type with that id.");
+      setCfg((c) => (c.orderTypes = c.orderTypes.filter((t) => t.id !== id)));
+      return success(i, `Removed **${id}**.`);
+    }
+    const cur = types.find((t) => t.id === id);
+    const fieldsRaw = i.options.getString("fields");
+    let fields = cur?.form;
+    if (fieldsRaw) {
+      fields = fieldsRaw.split(",").map((s) => s.trim()).filter(Boolean);
+      if (fields.length < 1 || fields.length > 4) return deny(i, "Use between **1 and 4** fields (Discord modals hold 5; one slot is kept for the staff price).");
+      if (fields.some((f) => f.length > 45)) return deny(i, "Each field name must be 45 characters or fewer.");
+    }
+    if (!cur && (!fields || !i.options.getString("label"))) return deny(i, "New order types need a `label` and `fields`.");
+    if (!fields.some((f) => /robux/i.test(f))) return deny(i, "One field must contain the word **Robux** (e.g. “Robux Amount”) so I can read the amount.");
+    if (!cur && types.length >= 5) return deny(i, "You can have up to 5 order types.");
+    const next = {
+      id,
+      label: i.options.getString("label") || cur.label,
+      emoji: i.options.getString("emoji") || cur?.emoji || "🛒",
+      header: i.options.getString("header") || cur?.header || i.options.getString("label").toUpperCase(),
+      form: fields,
+    };
+    setCfg((c) => {
+      const idx = c.orderTypes.findIndex((t) => t.id === id);
+      idx >= 0 ? (c.orderTypes[idx] = next) : c.orderTypes.push(next);
+    });
+    return success(i, `${cur ? "Updated" : "Created"} **${next.label}**. New tickets will use this form.`);
+  }),
+};
+
+/* ───────── /payment ───────── */
+const payment = {
+  data: base("payment", "💳 Configure your payment account")
+    .addSubcommand((s) =>
+      s.setName("setup").setDescription("Set the payment account and QR code")
+        .addStringOption((o) => o.setName("method").setDescription("e.g. GCash").setRequired(true))
+        .addStringOption((o) => o.setName("account_name").setDescription("Name on the account").setRequired(true))
+        .addStringOption((o) => o.setName("account_number").setDescription("Account / mobile number").setRequired(true))
+        .addAttachmentOption((o) => o.setName("qr").setDescription("Payment QR code image"))
+    )
+    .addSubcommand((s) => s.setName("view").setDescription("Preview the saved payment info")),
+  execute: guard(async (i) => {
+    const sub = i.options.getSubcommand();
+    if (sub === "setup") {
+      const qr = i.options.getAttachment("qr");
+      let qrPath;
+      if (qr) {
+        if (!(qr.contentType || "").startsWith("image/")) return deny(i, "The QR must be an image file.");
+        await i.deferReply({ flags: EPH });
+        const buf = Buffer.from(await (await fetch(qr.url)).arrayBuffer());
+        qrPath = path.join(DATA_DIR, `payment-qr${path.extname(qr.name) || ".png"}`);
+        fs.writeFileSync(qrPath, buf);
+      }
+      setCfg((c) => {
+        c.payment.method = i.options.getString("method");
+        c.payment.name = i.options.getString("account_name");
+        c.payment.number = i.options.getString("account_number");
+        if (qrPath) c.payment.qr = qrPath;
+      });
+      return success(i, `Payment account saved${qrPath ? " with your QR code" : ""}. ♡`);
+    }
+    const p = getCfg().payment;
+    if (!p.name) return deny(i, "No payment account yet — use `/payment setup`.");
+    const { paymentPayload } = require("../flows/orders");
+    const payload = paymentPayload({ number: 0, price: 250 });
+    return i.reply({ ...payload, components: [], flags: EPH });
+  }),
+};
+
+/* ───────── /vouch ───────── */
+const vouch = {
+  data: new SlashCommandBuilder().setName("vouch").setDescription("💙 Vouch system").setDMPermission(false)
+    .addSubcommand((s) => s.setName("count").setDescription("Show the total number of vouches"))
+    .addSubcommand((s) =>
+      s.setName("setup").setDescription("Set the vouch channel (admin)")
+        .addChannelOption((o) => o.setName("channel").setDescription("Where vouches are posted").addChannelTypes(ChannelType.GuildText).setRequired(true))
+        .addIntegerOption((o) => o.setName("starting_count").setDescription("Add past vouches to the counter (optional)").setMinValue(0))
+    )
+    .addSubcommand((s) =>
+      s.setName("add").setDescription("💙 Add a vouch — buyers: no ticket needed. Admins can also add manual ones")
+        .addIntegerOption((o) => o.setName("rating").setDescription("Stars, 1 to 5").setRequired(true).setMinValue(1).setMaxValue(5))
+        .addStringOption((o) => o.setName("feedback").setDescription("Your feedback").setRequired(true).setMinLength(5).setMaxLength(500))
+        .addAttachmentOption((o) => o.setName("proof").setDescription("Screenshot of the successful transaction").setRequired(true))
+        .addIntegerOption((o) => o.setName("order").setDescription("Buyers: which completed order (default: your latest)").setAutocomplete(true))
+        .addUserOption((o) => o.setName("user").setDescription("Admin only: customer for a manual vouch"))
+        .addStringOption((o) => o.setName("item").setDescription("Admin only: item purchased, e.g. RBX Plus"))
+        .addIntegerOption((o) => o.setName("robux").setDescription("Admin only: Robux amount").setMinValue(1))
+        .addNumberOption((o) => o.setName("amount").setDescription("Admin only: amount paid in PHP").setMinValue(1))
+    ),
+  autocomplete: (i) => require("../flows/vouch").autocomplete(i),
+  execute: async (i) => {
+    const sub = i.options.getSubcommand();
+    const V = require("../flows/vouch");
+    if (sub === "add") return V.addVouch(i);
+    if (sub === "count")
+      return i.reply({ embeds: [themed({ accent: true }).setTitle("💙・ Total Vouches").setDescription(`**${V.vouchCount().toLocaleString()}** Archies have vouched for us so far! ♡`)] });
+    if (!isAdmin(i.member)) return deny(i, "Only **admins** can use this.");
+    const ch = i.options.getChannel("channel");
+    const start = i.options.getInteger("starting_count");
+    setCfg((c) => {
+      c.channels.vouch = ch.id;
+      if (start != null) c.vouchOffset = start;
+    });
+    return success(i, `Vouches will now be posted in ${ch}.${start != null ? ` Counter starts at **${start}**.` : ""}`);
+  },
+};
+
+/* ───────── /stats ───────── */
+const stats = {
+  data: new SlashCommandBuilder().setName("stats").setDescription("📊 Shop statistics").setDMPermission(false),
+  execute: async (i) => {
+    if (!isStaff(i.member)) return deny(i, "Only **staff** can view stats.");
+    const everything = Orders.all();
+    const orders = everything.filter((o) => o.kind === "order");
+    const doneO = orders.filter((o) => o.status === "done");
+    const sum = (arr, k) => arr.reduce((t, o) => t + (o[k] || 0), 0);
+    const off = 8 * 3600e3; // Philippine time
+    const start = Math.floor((Date.now() + off) / 86400e3) * 86400e3 - off;
+    const todayO = doneO.filter((o) => o.done_at >= start);
+    const active = orders.filter((o) => !o.closed && o.status !== "done");
+    const awaiting = active.filter((o) => o.status === "payment_submitted").length;
+    const reports = everything.filter((o) => o.kind === "report" && !o.closed).length;
+    const spend = {};
+    for (const o of doneO) {
+      spend[o.user_id] = spend[o.user_id] || { s: 0, c: 0 };
+      spend[o.user_id].s += o.price || 0;
+      spend[o.user_id].c += 1;
+    }
+    const top = Object.entries(spend).sort((x, y) => y[1].s - x[1].s).slice(0, 3).map(([user_id, v]) => ({ user_id, ...v }));
+    const medals = ["🥇", "🥈", "🥉"];
+    const e = themed({ accent: true, banner: true })
+      .setTitle("📊・ V’s Discounted — Shop Stats")
+      .addFields(
+        { name: "☾ Today", value: `${todayO.length} orders\n${php(sum(todayO, "price"))}`, inline: true },
+        { name: "✦ All-time", value: `${doneO.length} completed\n${php(sum(doneO, "price"))}`, inline: true },
+        { name: "💎 Robux sold", value: rbx(sum(doneO, "robux")), inline: true },
+        { name: "📦 Total orders", value: String(orders.length), inline: true },
+        { name: "⏳ Active", value: `${active.length} (${awaiting} awaiting verification)`, inline: true },
+        { name: "📋 Open reports", value: String(reports), inline: true },
+        { name: "💙 Vouches", value: String(require("../flows/vouch").vouchCount()), inline: true },
+        { name: "👑 Top Archies", value: top.length ? top.map((t, n) => `${medals[n]} <@${t.user_id}> — ${php(t.s)} (${t.c})`).join("\n") : "*No completed orders yet*" }
+      );
+    return i.reply({ embeds: [e], flags: EPH });
+  },
+};
+
+module.exports = [setup, settings, form, payment, vouch, stats];

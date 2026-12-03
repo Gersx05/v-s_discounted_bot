@@ -1,0 +1,170 @@
+"use strict";
+/**
+ * JSON-file storage (no native modules needed).
+ * Everything is kept in memory and saved to DATA_DIR/shop.json after every change
+ * using an atomic write (temp file → rename) so the file can’t be half-written.
+ */
+const fs = require("fs");
+const path = require("path");
+const { DEFAULT_ORDER_TYPES } = require("./theme");
+
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const FILE = path.join(DATA_DIR, "shop.json");
+
+let store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], seq: { orders: 0, vouches: 0 } };
+try {
+  if (fs.existsSync(FILE)) store = { ...store, ...JSON.parse(fs.readFileSync(FILE, "utf8")) };
+} catch (e) {
+  console.error("⚠️ shop.json could not be read, keeping a copy and starting fresh:", e.message);
+  try { fs.copyFileSync(FILE, `${FILE}.corrupt-${Date.now()}`); } catch {}
+}
+
+function save() {
+  const tmp = `${FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(store));
+  fs.renameSync(tmp, FILE);
+}
+const clone = (x) => (x == null ? null : structuredClone(x));
+
+/* ───────────── key/value + config ───────────── */
+const getKV = (k, d = null) => (k in store.kv ? clone(store.kv[k]) : d);
+const setKV = (k, v) => { store.kv[k] = clone(v); save(); };
+const delKV = (k) => { delete store.kv[k]; save(); };
+
+const DEFAULTS = {
+  categories: { opened: null, claimed: null, paid: null, done: null, reports: null },
+  channels: { logs: null, vouch: null },
+  roles: { staff: [], admin: [] },
+  payment: { method: "GCash", name: null, number: null, qr: null },
+  naming: {
+    opened: "order-{user}-{num}",
+    claimed: "processing-{user}-{num}",
+    paid: "paid-{user}-{num}",
+    done: "done-{user}-{num}",
+    report: "report-{user}-{num}",
+  },
+  theme: {
+    color: "#0B1739",
+    accent: "#87CEFA",
+    footer: "☾ V’s Discounted ・ ♐ Sagittarius",
+    footerIcon: "",
+    thumbnail: "",
+    banner: "",
+  },
+  panel: {
+    orders: { label: "Orders", emoji: "🛒" },
+    reports: { label: "Reports", emoji: "📋" },
+  },
+  orderTypes: DEFAULT_ORDER_TYPES,
+  vouchOffset: 0,
+  texts: {},
+};
+
+const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+function getCfg() {
+  const stored = getKV("config", {});
+  const out = structuredClone(DEFAULTS);
+  for (const k of Object.keys(stored)) {
+    const v = stored[k];
+    if (isObj(v) && isObj(out[k])) {
+      for (const kk of Object.keys(v)) {
+        if (isObj(v[kk]) && isObj(out[k][kk])) Object.assign(out[k][kk], v[kk]);
+        else out[k][kk] = v[kk];
+      }
+    } else out[k] = v;
+  }
+  return out;
+}
+function setCfg(mutator) {
+  const cfg = getCfg();
+  mutator(cfg);
+  setKV("config", cfg);
+  return cfg;
+}
+
+/* ───────────── counters (permanent, gap-free numbering) ───────────── */
+const peek = (name) => (store.counters[name] || 0) + 1;
+const bump = (name) => (store.counters[name] = peek(name));
+
+/* ───────────── orders / tickets ───────────── */
+const Orders = {
+  byChannel: (id) => clone(store.orders.find((o) => o.channel_id === id)),
+  byId: (id) => clone(store.orders.find((o) => o.id === id)),
+  byNumber: (kind, n) => clone(store.orders.find((o) => o.kind === kind && o.number === n)),
+  active: (userId, kind) =>
+    clone([...store.orders].reverse().find((o) => o.user_id === userId && o.kind === kind && !o.closed && o.status !== "done")),
+  peek: (kind) => peek(kind),
+  all: () => clone(store.orders),
+  create(o) {
+    const row = {
+      id: ++store.seq.orders,
+      kind: o.kind,
+      number: bump(o.kind),
+      channel_id: o.channel_id,
+      user_id: o.user_id,
+      username: o.username,
+      type_id: o.type_id || null,
+      type_label: o.type_label || null,
+      header: o.header || null,
+      form: clone(o.form || []),
+      fields: [],
+      robux: null,
+      price: null,
+      status: "open",
+      closed: 0,
+      claimed_by: null,
+      claimed_at: null,
+      verified_by: null,
+      payment_ref: null,
+      payment_msg_id: null,
+      details_msg_id: null,
+      confirm_msg_id: null,
+      created_at: Date.now(),
+      paid_at: null,
+      done_at: null,
+      vouched: 0,
+    };
+    store.orders.push(row);
+    save();
+    return clone(row);
+  },
+  update(id, patch) {
+    const r = store.orders.find((o) => o.id === id);
+    if (!r) return null;
+    Object.assign(r, clone(patch));
+    save();
+    return clone(r);
+  },
+};
+
+/* ───────────── embed templates ───────────── */
+const Templates = {
+  names: () => Object.keys(store.templates).sort(),
+  get: (name) => clone(store.templates[name]),
+  set: (name, data) => { store.templates[name] = clone(data); save(); },
+  del: (name) => { const had = name in store.templates; delete store.templates[name]; save(); return had; },
+};
+
+/* ───────────── vouches ───────────── */
+const Vouches = {
+  count: () => store.vouches.length,
+  has: (orderId) => store.vouches.some((v) => v.order_id === orderId),
+  add(v) {
+    if (Vouches.has(v.order_id)) throw new Error("duplicate vouch");
+    const row = { id: ++store.seq.vouches, ...clone(v), message_id: null, created_at: Date.now() };
+    store.vouches.push(row);
+    save();
+    return row.id;
+  },
+  setMessage(id, messageId) {
+    const v = store.vouches.find((x) => x.id === id);
+    if (v) { v.message_id = messageId; save(); }
+  },
+  remove(id) {
+    store.vouches = store.vouches.filter((v) => v.id !== id);
+    save();
+  },
+};
+
+module.exports = { DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders, Templates, Vouches };
