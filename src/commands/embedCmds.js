@@ -1,6 +1,6 @@
 "use strict";
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
-const { db, getCfg } = require("../db");
+const { Templates, getCfg } = require("../db");
 const U = require("../util");
 const { EPH, isAdmin, deny, success, okEmbed, getText } = U;
 const E = require("../flows/embedBuilder");
@@ -18,8 +18,8 @@ async function findMessage(i) {
   return msg;
 }
 const templateDraft = (name) => {
-  const r = db.prepare("SELECT data FROM templates WHERE name=?").get(String(name).toLowerCase());
-  return r ? { ...E.blank(), ...JSON.parse(r.data) } : null;
+  const r = Templates.get(String(name).toLowerCase());
+  return r ? { ...E.blank(), ...r } : null;
 };
 
 /* ───────── /embed ───────── */
@@ -80,13 +80,13 @@ const embed = {
     if (sub === "template") {
       const action = i.options.getString("action"), name = (i.options.getString("name") || "").toLowerCase();
       if (action === "list") {
-        const rows = db.prepare("SELECT name FROM templates ORDER BY name").all();
+        const rows = Templates.names().map((name) => ({ name }));
         return i.reply({ embeds: [okEmbed(rows.length ? rows.map((r) => `• \`${r.name}\``).join("\n") : "No templates yet — build an embed and press **Save Template**.")], flags: EPH });
       }
       if (!name) return deny(i, "Please provide the template `name`.");
       if (action === "delete") {
-        const r = db.prepare("DELETE FROM templates WHERE name=?").run(name);
-        return r.changes ? success(i, `Deleted template \`${name}\`.`) : deny(i, "No template with that name.");
+        const ok = Templates.del(name);
+        return ok ? success(i, `Deleted template \`${name}\`.`) : deny(i, "No template with that name.");
       }
       const d = templateDraft(name);
       if (!d) return deny(i, "No template with that name.");

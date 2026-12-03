@@ -6,7 +6,7 @@ const { pad, php, rbx, sanitize, parseInt0, isStaff, themed, textEmbed, errEmbed
 
 /* ═════════════ status helpers ═════════════ */
 const STATUS_TEXT = {
-  open: "Awaiting staff confirmation",
+  open: "Awaiting Confirmation",
   processing: "Processing",
   awaiting_payment: "Awaiting Payment",
   payment_submitted: "Payment submitted — awaiting verification",
@@ -49,17 +49,23 @@ async function need(i, opt = {}) {
 }
 
 /* ═════════════ embeds + rows ═════════════ */
+function orderVars(o) {
+  const f = (re, ex) => o.fields.find((x) => re.test(x.label) && !(ex && ex.test(x.label)));
+  const v = (x) => (x ? x.value : null);
+  const amt = f(/robux/i);
+  const staff = o.claimed_by ? `<@${o.claimed_by}>` : null;
+  const vars = {
+    customer: `<@${o.user_id}>`, orderid: `#${pad(o.number)}`, type: o.type_label, status: statusLine(o),
+    username: v(f(/user\s*name/i, /display/i)), displayname: v(f(/display/i)), game: v(f(/game/i)), item: v(f(/item/i)),
+    amount: amt ? Number(amt.value).toLocaleString("en-US") : null, robux: amt ? rbx(parseInt0(amt.value)) : null,
+    total: o.price != null ? php(o.price) : null, staff, claimedby: staff, fields: fieldLines(o).join("\n"),
+  };
+  o.fields.slice(0, 4).forEach((x, idx) => (vars[`field${idx + 1}`] = x.value));
+  return vars;
+}
+
 function detailsEmbeds(o) {
-  const t = U.getText("orderDetails");
-  const lines = [
-    `**Customer:** <@${o.user_id}>`,
-    `**Order ID:** #${pad(o.number)}`,
-    `**Order Type:** ${o.type_label}`,
-    ...fieldLines(o),
-    `**Status:** ${statusLine(o)}`,
-  ];
-  if (o.claimed_by) lines.push(`**Claimed By:** <@${o.claimed_by}>`);
-  const details = themed({ accent: true }).setTitle(t.title).setDescription(`${lines.join("\n")}\n\n${t.description}`);
+  const details = textEmbed("orderDetails", orderVars(o), { accent: true });
   const form = themed({ thumb: false }).setDescription(
     `♐︎・${o.header}\n╰┈➤ ᴏʀᴅᴇʀ ꜰᴏʀᴍ\n\n${o.fields.map((f) => `✦ ${shortLabel(f.label)}: ${f.value}`).join("\n")}`
   );
@@ -78,16 +84,7 @@ function detailsRows(o) {
 }
 
 function confirmEmbed(o) {
-  const t = U.getText("orderConfirmed");
-  const lines = [
-    `**Order ID:** #${pad(o.number)}`,
-    `**Order Type:** ${o.type_label}`,
-    ...fieldLines(o),
-    `**Total Amount:** ${php(o.price)}`,
-    `**Processed By:** <@${o.claimed_by}>`,
-    `**Status:** ${STATUS_TEXT[o.status]}`,
-  ];
-  return themed({ accent: true }).setTitle(t.title).setDescription(`${t.description}\n\n${lines.join("\n")}`);
+  return textEmbed("orderConfirmed", orderVars(o), { accent: true });
 }
 const confirmRows = (o) => [
   row(btn("pay:start", "Proceed to Payment", ButtonStyle.Success, "💳", !(o.status === "awaiting_payment" && !o.closed))),

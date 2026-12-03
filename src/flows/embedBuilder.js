@@ -2,7 +2,7 @@
 const {
   EmbedBuilder, ChannelType, ChannelSelectMenuBuilder, StringSelectMenuBuilder, ButtonStyle, PermissionFlagsBits: P,
 } = require("discord.js");
-const { db, getCfg, getKV, setKV } = require("../db");
+const { Templates, getCfg, getKV, setKV } = require("../db");
 const U = require("../util");
 const { EPH, isUrl, isAdmin, parseColor, validHex, hexOf, deny, okEmbed, btn, linkBtn, row, modal, nl } = U;
 
@@ -62,7 +62,7 @@ function draftFromMessage(msg) {
 
 /* ═════════════ editor UI (ephemeral) ═════════════ */
 function ui(d) {
-  const tpls = db.prepare("SELECT name FROM templates ORDER BY name LIMIT 25").all();
+  const tpls = Templates.names().slice(0, 25).map((name) => ({ name }));
   const ch = new ChannelSelectMenuBuilder()
     .setCustomId("embed:channel")
     .setPlaceholder("📍 Target channel (default: this channel)")
@@ -218,7 +218,7 @@ async function handle(i) {
         const name = f("name").toLowerCase().replace(/[^a-z0-9-_ ]/g, "").trim();
         if (!name) return deny(i, "Please use letters or numbers in the template name.");
         const { target, channelId, ...data } = d;
-        db.prepare("INSERT INTO templates(name,data) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET data=excluded.data").run(name, JSON.stringify(data));
+        Templates.set(name, data);
         await refresh();
         return i.followUp({ embeds: [okEmbed(`Template **${name}** saved. Load it any time from the dropdown or \`/embed send template:${name}\`.`)], flags: EPH });
       }
@@ -232,9 +232,9 @@ async function handle(i) {
     return refresh();
   }
   if (i.isStringSelectMenu() && id === "embed:tpl") {
-    const r = db.prepare("SELECT data FROM templates WHERE name=?").get(i.values[0]);
+    const r = Templates.get(i.values[0]);
     if (!r) return deny(i, "That template no longer exists.");
-    Object.assign(d, blank(), JSON.parse(r.data), { channelId: d.channelId, target: null });
+    Object.assign(d, blank(), r, { channelId: d.channelId, target: null });
     return refresh();
   }
 }

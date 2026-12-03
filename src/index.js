@@ -24,7 +24,7 @@ const client = new Client({
 // Buttons, menus and modals use static custom IDs, so they keep working after restarts.
 const router = {
   panel: orders.handle, otype: orders.handle, order: orders.handle, ticket: orders.handle,
-  report: orders.handle, pay: orders.handle, vouch: vouch.handle, embed: embedStudio.handle, setup: setup.handle,
+  report: orders.handle, pay: orders.handle, vouch: vouch.handle, embed: embedStudio.handle, setup: setup.handle, tpl: require("./flows/templates").handle,
 };
 
 async function registerCommands() {

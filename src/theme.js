@@ -32,12 +32,14 @@ const DEFAULT_TEXTS = {
       "Hello, Archie! Please describe your concern in detail and attach any screenshots or videos as evidence. A staff member will assist you shortly.\n\nPlease avoid unnecessary or repeated pings.",
   },
   orderDetails: {
-    title: "♡・ ORDER DETAILS",
-    description: "Please wait for a staff member to process your order. Avoid unnecessary or repeated pings.",
+    title: "",
+    description:
+      "♐︎・𝗢𝗥𝗗𝗘𝗥 𝗗𝗘𝗧𝗔𝗜𝗟𝗦\n⠀⠀⠀⠀✦ ─────── ✦\n𖤐 𝐂𝐮𝐬𝐭𝐨𝐦𝐞𝐫: {customer}\n𖤐 𝐎𝐫𝐝𝐞𝐫 𝐈𝐃: {orderid}\n𖤐 𝐎𝐫𝐝𝐞𝐫 𝐓𝐲𝐩𝐞: {type}\n╭・𝐎𝐫𝐝𝐞𝐫 𝐈𝐧𝐟𝐨𝐫𝐦𝐚𝐭𝐢𝐨𝐧\n│ ✦ Username: {username}\n│ ✦ Display Name: {displayname}\n│ ✦ Game Name: {game}\n│ ✦ Item Name: {item}\n│ ✦ Robux Amount: {amount} RBX\n╰────────────────\n⏳ 𝐒𝐭𝐚𝐭𝐮𝐬: {status}\n𓂃 Your order is now in queue, Archie!\n-# Kindly ping us once and patiently wait for confirmation.",
   },
   orderConfirmed: {
     title: "୨ৎ・ ORDER CONFIRMED",
-    description: "Your order has been reviewed and confirmed! Please proceed with your payment to continue.",
+    description:
+      "Your order has been reviewed and confirmed! Please proceed with your payment to continue.\n\n**Order ID:** {orderid}\n**Order Type:** {type}\n{fields}\n**Total Amount:** {total}\n**Processed By:** {staff}\n**Status:** {status}",
   },
   payment: {
     title: "𓂃・ PAYMENT DETAILS",

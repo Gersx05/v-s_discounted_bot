@@ -1,69 +1,36 @@
 "use strict";
-const Database = require("better-sqlite3");
+/**
+ * JSON-file storage (no native modules needed).
+ * Everything is kept in memory and saved to DATA_DIR/shop.json after every change
+ * using an atomic write (temp file → rename) so the file can’t be half-written.
+ */
 const fs = require("fs");
 const path = require("path");
 const { DEFAULT_ORDER_TYPES } = require("./theme");
 
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const FILE = path.join(DATA_DIR, "shop.json");
 
-const db = new Database(path.join(DATA_DIR, "shop.db"));
-db.pragma("journal_mode = WAL");
+let store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], seq: { orders: 0, vouches: 0 } };
+try {
+  if (fs.existsSync(FILE)) store = { ...store, ...JSON.parse(fs.readFileSync(FILE, "utf8")) };
+} catch (e) {
+  console.error("⚠️ shop.json could not be read, keeping a copy and starting fresh:", e.message);
+  try { fs.copyFileSync(FILE, `${FILE}.corrupt-${Date.now()}`); } catch {}
+}
 
-db.exec(`
-CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS templates (name TEXT PRIMARY KEY, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS orders (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL DEFAULT 'order',
-  number INTEGER NOT NULL,
-  channel_id TEXT UNIQUE,
-  user_id TEXT NOT NULL,
-  username TEXT NOT NULL,
-  type_id TEXT,
-  type_label TEXT,
-  header TEXT,
-  form TEXT NOT NULL DEFAULT '[]',
-  fields TEXT NOT NULL DEFAULT '[]',
-  robux INTEGER,
-  price REAL,
-  status TEXT NOT NULL DEFAULT 'open',
-  closed INTEGER NOT NULL DEFAULT 0,
-  claimed_by TEXT,
-  claimed_at INTEGER,
-  verified_by TEXT,
-  payment_ref TEXT,
-  payment_msg_id TEXT,
-  details_msg_id TEXT,
-  confirm_msg_id TEXT,
-  created_at INTEGER,
-  paid_at INTEGER,
-  done_at INTEGER,
-  vouched INTEGER NOT NULL DEFAULT 0,
-  UNIQUE(kind, number)
-);
-CREATE TABLE IF NOT EXISTS vouches (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  order_id INTEGER UNIQUE NOT NULL,
-  user_id TEXT NOT NULL,
-  rating INTEGER,
-  feedback TEXT,
-  message_id TEXT,
-  created_at INTEGER
-);
-`);
+function save() {
+  const tmp = `${FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(store));
+  fs.renameSync(tmp, FILE);
+}
+const clone = (x) => (x == null ? null : structuredClone(x));
 
 /* ───────────── key/value + config ───────────── */
-const getKV = (k, d = null) => {
-  const r = db.prepare("SELECT value FROM kv WHERE key=?").get(k);
-  return r ? JSON.parse(r.value) : d;
-};
-const setKV = (k, v) =>
-  db
-    .prepare("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-    .run(k, JSON.stringify(v));
-const delKV = (k) => db.prepare("DELETE FROM kv WHERE key=?").run(k);
+const getKV = (k, d = null) => (k in store.kv ? clone(store.kv[k]) : d);
+const setKV = (k, v) => { store.kv[k] = clone(v); save(); };
+const delKV = (k) => { delete store.kv[k]; save(); };
 
 const DEFAULTS = {
   categories: { opened: null, claimed: null, paid: null, done: null, reports: null },
@@ -94,17 +61,16 @@ const DEFAULTS = {
   texts: {},
 };
 
+const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 function getCfg() {
   const stored = getKV("config", {});
   const out = structuredClone(DEFAULTS);
   for (const k of Object.keys(stored)) {
     const v = stored[k];
-    if (v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object" && !Array.isArray(out[k])) {
+    if (isObj(v) && isObj(out[k])) {
       for (const kk of Object.keys(v)) {
-        const vv = v[kk];
-        if (vv && typeof vv === "object" && !Array.isArray(vv) && out[k][kk] && typeof out[k][kk] === "object" && !Array.isArray(out[k][kk]))
-          Object.assign(out[k][kk], vv);
-        else out[k][kk] = vv;
+        if (isObj(v[kk]) && isObj(out[k][kk])) Object.assign(out[k][kk], v[kk]);
+        else out[k][kk] = v[kk];
       }
     } else out[k] = v;
   }
@@ -118,47 +84,87 @@ function setCfg(mutator) {
 }
 
 /* ───────────── counters (permanent, gap-free numbering) ───────────── */
-const peek = (name) => (db.prepare("SELECT value FROM counters WHERE name=?").get(name)?.value || 0) + 1;
-const bump = db.transaction((name) => {
-  const n = peek(name);
-  db.prepare("INSERT INTO counters(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value").run(name, n);
-  return n;
-});
+const peek = (name) => (store.counters[name] || 0) + 1;
+const bump = (name) => (store.counters[name] = peek(name));
 
 /* ───────────── orders / tickets ───────────── */
-const hyd = (r) => (r ? { ...r, fields: JSON.parse(r.fields || "[]"), form: JSON.parse(r.form || "[]") } : null);
-
 const Orders = {
-  byChannel: (id) => hyd(db.prepare("SELECT * FROM orders WHERE channel_id=?").get(id)),
-  byId: (id) => hyd(db.prepare("SELECT * FROM orders WHERE id=?").get(id)),
-  byNumber: (kind, n) => hyd(db.prepare("SELECT * FROM orders WHERE kind=? AND number=?").get(kind, n)),
+  byChannel: (id) => clone(store.orders.find((o) => o.channel_id === id)),
+  byId: (id) => clone(store.orders.find((o) => o.id === id)),
+  byNumber: (kind, n) => clone(store.orders.find((o) => o.kind === kind && o.number === n)),
   active: (userId, kind) =>
-    hyd(
-      db
-        .prepare("SELECT * FROM orders WHERE user_id=? AND kind=? AND closed=0 AND status!='done' ORDER BY id DESC LIMIT 1")
-        .get(userId, kind)
-    ),
+    clone([...store.orders].reverse().find((o) => o.user_id === userId && o.kind === kind && !o.closed && o.status !== "done")),
   peek: (kind) => peek(kind),
+  all: () => clone(store.orders),
   create(o) {
-    const tx = db.transaction(() => {
-      const number = bump(o.kind);
-      const info = db
-        .prepare(
-          `INSERT INTO orders(kind,number,channel_id,user_id,username,type_id,type_label,header,form,status,created_at)
-           VALUES(?,?,?,?,?,?,?,?,?,'open',?)`
-        )
-        .run(o.kind, number, o.channel_id, o.user_id, o.username, o.type_id || null, o.type_label || null, o.header || null, JSON.stringify(o.form || []), Date.now());
-      return info.lastInsertRowid;
-    });
-    return Orders.byId(tx());
+    const row = {
+      id: ++store.seq.orders,
+      kind: o.kind,
+      number: bump(o.kind),
+      channel_id: o.channel_id,
+      user_id: o.user_id,
+      username: o.username,
+      type_id: o.type_id || null,
+      type_label: o.type_label || null,
+      header: o.header || null,
+      form: clone(o.form || []),
+      fields: [],
+      robux: null,
+      price: null,
+      status: "open",
+      closed: 0,
+      claimed_by: null,
+      claimed_at: null,
+      verified_by: null,
+      payment_ref: null,
+      payment_msg_id: null,
+      details_msg_id: null,
+      confirm_msg_id: null,
+      created_at: Date.now(),
+      paid_at: null,
+      done_at: null,
+      vouched: 0,
+    };
+    store.orders.push(row);
+    save();
+    return clone(row);
   },
   update(id, patch) {
-    const keys = Object.keys(patch);
-    if (!keys.length) return Orders.byId(id);
-    const vals = keys.map((k) => (k === "fields" || k === "form" ? JSON.stringify(patch[k]) : patch[k]));
-    db.prepare(`UPDATE orders SET ${keys.map((k) => `${k}=?`).join(",")} WHERE id=?`).run(...vals, id);
-    return Orders.byId(id);
+    const r = store.orders.find((o) => o.id === id);
+    if (!r) return null;
+    Object.assign(r, clone(patch));
+    save();
+    return clone(r);
   },
 };
 
-module.exports = { db, DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders };
+/* ───────────── embed templates ───────────── */
+const Templates = {
+  names: () => Object.keys(store.templates).sort(),
+  get: (name) => clone(store.templates[name]),
+  set: (name, data) => { store.templates[name] = clone(data); save(); },
+  del: (name) => { const had = name in store.templates; delete store.templates[name]; save(); return had; },
+};
+
+/* ───────────── vouches ───────────── */
+const Vouches = {
+  count: () => store.vouches.length,
+  has: (orderId) => store.vouches.some((v) => v.order_id === orderId),
+  add(v) {
+    if (Vouches.has(v.order_id)) throw new Error("duplicate vouch");
+    const row = { id: ++store.seq.vouches, ...clone(v), message_id: null, created_at: Date.now() };
+    store.vouches.push(row);
+    save();
+    return row.id;
+  },
+  setMessage(id, messageId) {
+    const v = store.vouches.find((x) => x.id === id);
+    if (v) { v.message_id = messageId; save(); }
+  },
+  remove(id) {
+    store.vouches = store.vouches.filter((v) => v.id !== id);
+    save();
+  },
+};
+
+module.exports = { DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders, Templates, Vouches };

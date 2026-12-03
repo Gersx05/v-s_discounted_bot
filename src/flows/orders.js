@@ -209,7 +209,7 @@ function paymentPayload(o) {
   if (!p.name || !p.number) return null;
   const t = U.getText("payment");
   const e = themed({ accent: true })
-    .setTitle(t.title)
+    .setTitle(t.title || "\u200b")
     .setDescription(
       `${t.description}\n\n**Payment Method:** ${p.method}\n**Account Name:** ${p.name}\n**Account Number:** ${p.number}\n**Amount to Pay:** ${php(o.price)}\n**Order Reference:** #${pad(o.number)}\n\n📸 Please submit a clear screenshot of your payment receipt after completing the transaction.`
     );
@@ -271,7 +271,7 @@ H["pay:mproof"] = async (i) => {
       const upd = Orders.update(o.id, { status: "payment_submitted", payment_ref: ref });
       const t = U.getText("paymentSubmitted");
       const e = themed({ accent: true })
-        .setTitle(t.title)
+        .setTitle(t.title || "\u200b")
         .setDescription(
           `${t.description}\n\n**Order Reference:** #${pad(o.number)}\n**Customer:** <@${o.user_id}>\n**Amount Paid:** ${php(o.price)}\n**Transaction Ref:** \`${ref}\`\n**Submitted:** <t:${Math.floor(Date.now() / 1000)}:R>`
         )

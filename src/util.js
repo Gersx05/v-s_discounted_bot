@@ -61,12 +61,20 @@ function themed({ accent = false, banner = false, thumb = true } = {}) {
 function getText(key, vars = {}) {
   const base = DEFAULT_TEXTS[key];
   const o = getCfg().texts[key] || {};
-  const sub = (s) => String(s).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : k === "shop" ? SHOP : m));
-  return { title: sub(o.title || base.title), description: sub(o.description ?? base.description) };
+  // A line whose placeholder has no value (null) is dropped, e.g. "Game Name: {game}" on a Plus order.
+  const sub = (s) =>
+    String(s)
+      .split("\n")
+      .filter((line) => ![...line.matchAll(/\{(\w+)\}/g)].some((m) => vars[m[1]] === null))
+      .join("\n")
+      .replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : k === "shop" ? SHOP : m));
+  return { title: sub(o.title ?? base.title), description: sub(o.description ?? base.description) };
 }
 function textEmbed(key, vars = {}, opts = {}) {
   const t = getText(key, vars);
-  return themed(opts).setTitle(t.title).setDescription(t.description);
+  const e = themed(opts).setDescription(t.description || "\u200b");
+  if (t.title) e.setTitle(t.title);
+  return e;
 }
 const errEmbed = (msg) => themed({ thumb: false }).setDescription(`⚠️ ${msg}`);
 const okEmbed = (msg) => themed({ accent: true, thumb: false }).setDescription(`✦ ${msg}`);

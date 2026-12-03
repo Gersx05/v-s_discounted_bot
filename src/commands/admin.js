@@ -2,9 +2,9 @@
 const fs = require("fs");
 const path = require("path");
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
-const { db, DATA_DIR, getCfg, setCfg } = require("../db");
+const { DATA_DIR, getCfg, setCfg, Orders } = require("../db");
 const U = require("../util");
-const { TEXT_KEYS } = require("../theme");
+const { TEXT_KEYS, DEFAULT_TEXTS } = require("../theme");
 const C = require("../core");
 const { EPH, php, rbx, themed, okEmbed, deny, success, isAdmin, isStaff, validHex, isUrl, nl, parseInt0 } = U;
 
@@ -45,6 +45,10 @@ const settings = {
         .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
         .addStringOption((o) => o.setName("title").setDescription("New title"))
         .addStringOption((o) => o.setName("description").setDescription("New description (use \\n for new lines)"))
+    )
+    .addSubcommand((s) =>
+      s.setName("edit").setDescription("✏️ Open an editor to redesign a bot embed with placeholders")
+        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
     )
     .addSubcommand((s) =>
       s.setName("text-reset").setDescription("Restore an embed’s default wording")
@@ -107,13 +111,21 @@ const settings = {
       setCfg((c) => (c.naming[i.options.getString("status")] = f));
       return success(i, `Naming format saved: \`${f}\``);
     }
+    if (sub === "edit") {
+      const key = i.options.getString("key");
+      const cur = { ...DEFAULT_TEXTS[key], ...(getCfg().texts[key] || {}) };
+      return i.showModal(U.modal(`tpl:${key}`, `Edit: ${key}`, [
+        { id: "title", label: "Title (leave empty for none)", value: cur.title, max: 256, required: false },
+        { id: "desc", label: "Description / template", long: true, value: cur.description, max: 4000, required: false },
+      ]));
+    }
     if (sub === "text") {
       const key = i.options.getString("key");
       const t = i.options.getString("title"), d = i.options.getString("description");
       if (!t && !d) return deny(i, "Provide a new `title` and/or `description`.");
       setCfg((c) => {
         c.texts[key] = c.texts[key] || {};
-        if (t) c.texts[key].title = t;
+        if (t) c.texts[key].title = t.toLowerCase() === "none" ? "" : t;
         if (d) c.texts[key].description = nl(d);
       });
       return success(i, `Updated the **${key}** embed text.`);
@@ -268,25 +280,32 @@ const stats = {
   data: new SlashCommandBuilder().setName("stats").setDescription("📊 Shop statistics").setDMPermission(false),
   execute: async (i) => {
     if (!isStaff(i.member)) return deny(i, "Only **staff** can view stats.");
-    const q = (sql, ...a) => db.prepare(sql).get(...a);
-    const done = q("SELECT COUNT(*) c, COALESCE(SUM(price),0) s, COALESCE(SUM(robux),0) r FROM orders WHERE kind='order' AND status='done'");
+    const everything = Orders.all();
+    const orders = everything.filter((o) => o.kind === "order");
+    const doneO = orders.filter((o) => o.status === "done");
+    const sum = (arr, k) => arr.reduce((t, o) => t + (o[k] || 0), 0);
     const off = 8 * 3600e3; // Philippine time
     const start = Math.floor((Date.now() + off) / 86400e3) * 86400e3 - off;
-    const today = q("SELECT COUNT(*) c, COALESCE(SUM(price),0) s FROM orders WHERE kind='order' AND status='done' AND done_at>=?", start);
-    const pending = q("SELECT COUNT(*) c FROM orders WHERE kind='order' AND closed=0 AND status!='done'").c;
-    const awaiting = q("SELECT COUNT(*) c FROM orders WHERE kind='order' AND status='payment_submitted' AND closed=0").c;
-    const reports = q("SELECT COUNT(*) c FROM orders WHERE kind='report' AND closed=0").c;
-    const all = q("SELECT COUNT(*) c FROM orders WHERE kind='order'").c;
-    const top = db.prepare("SELECT user_id, SUM(price) s, COUNT(*) c FROM orders WHERE kind='order' AND status='done' GROUP BY user_id ORDER BY s DESC LIMIT 3").all();
+    const todayO = doneO.filter((o) => o.done_at >= start);
+    const active = orders.filter((o) => !o.closed && o.status !== "done");
+    const awaiting = active.filter((o) => o.status === "payment_submitted").length;
+    const reports = everything.filter((o) => o.kind === "report" && !o.closed).length;
+    const spend = {};
+    for (const o of doneO) {
+      spend[o.user_id] = spend[o.user_id] || { s: 0, c: 0 };
+      spend[o.user_id].s += o.price || 0;
+      spend[o.user_id].c += 1;
+    }
+    const top = Object.entries(spend).sort((x, y) => y[1].s - x[1].s).slice(0, 3).map(([user_id, v]) => ({ user_id, ...v }));
     const medals = ["🥇", "🥈", "🥉"];
     const e = themed({ accent: true, banner: true })
       .setTitle("📊・ V’s Discounted — Shop Stats")
       .addFields(
-        { name: "☾ Today", value: `${today.c} orders\n${php(today.s)}`, inline: true },
-        { name: "✦ All-time", value: `${done.c} completed\n${php(done.s)}`, inline: true },
-        { name: "💎 Robux sold", value: rbx(done.r), inline: true },
-        { name: "📦 Total orders", value: String(all), inline: true },
-        { name: "⏳ Active", value: `${pending} (${awaiting} awaiting verification)`, inline: true },
+        { name: "☾ Today", value: `${todayO.length} orders\n${php(sum(todayO, "price"))}`, inline: true },
+        { name: "✦ All-time", value: `${doneO.length} completed\n${php(sum(doneO, "price"))}`, inline: true },
+        { name: "💎 Robux sold", value: rbx(sum(doneO, "robux")), inline: true },
+        { name: "📦 Total orders", value: String(orders.length), inline: true },
+        { name: "⏳ Active", value: `${active.length} (${awaiting} awaiting verification)`, inline: true },
         { name: "📋 Open reports", value: String(reports), inline: true },
         { name: "💙 Vouches", value: String(require("../flows/vouch").vouchCount()), inline: true },
         { name: "👑 Top Archies", value: top.length ? top.map((t, n) => `${medals[n]} <@${t.user_id}> — ${php(t.s)} (${t.c})`).join("\n") : "*No completed orders yet*" }
