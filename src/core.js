@@ -19,7 +19,23 @@ const isRobux = (l) => /robux/i.test(l);
 const shortLabel = (l) => l.replace(/^roblox\s+/i, "");
 const fmtVal = (f) => (isRobux(f.label) ? rbx(parseInt0(f.value)) : f.value);
 const statusLine = (o) => `${STATUS_TEXT[o.status]}${o.closed ? " • 🔒 Closed" : ""}`;
-const fieldLines = (o) => o.fields.map((f) => `**${f.label}:** ${fmtVal(f)}`);
+const fieldLines = (entry) => entry.map((f) => `**${f.label}:** ${fmtVal(f)}`);
+
+// One ticket can hold several order forms (e.g. buying for multiple accounts). Form #1 lives in o.fields, the rest in o.more.
+const MAX_ENTRIES = 8;
+const entriesOf = (o) => [o.fields, ...(o.more || [])].filter((e) => e && e.length);
+const entryRobux = (e) => {
+  const a = e.find((x) => isRobux(x.label));
+  return a ? parseInt0(a.value) || 0 : 0;
+};
+const totalRobux = (ents) => ents.reduce((sum, e) => sum + entryRobux(e), 0);
+const fieldBlock = (o) => {
+  const ents = entriesOf(o);
+  return ents.length <= 1
+    ? fieldLines(ents[0] || []).join("\n")
+    : ents.map((e, n) => `**Order ${n + 1}**\n${fieldLines(e).join("\n")}`).join("\n\n");
+};
+const itemLabel = (o) => (entriesOf(o).length > 1 ? `${o.type_label} ×${entriesOf(o).length}` : o.type_label);
 
 function nameFor(o, cfg = getCfg()) {
   const key = o.kind === "report" ? "report" : GROUP[o.status];
@@ -50,28 +66,39 @@ async function need(i, opt = {}) {
 
 /* ═════════════ embeds + rows ═════════════ */
 function orderVars(o) {
-  const f = (re, ex) => o.fields.find((x) => re.test(x.label) && !(ex && ex.test(x.label)));
-  const v = (x) => (x ? x.value : null);
-  const amt = f(/robux/i);
+  const ents = entriesOf(o);
+  const pick = (e, re, ex) => e.find((x) => re.test(x.label) && !(ex && ex.test(x.label)))?.value ?? null;
+  const joined = (re, ex) => {
+    const v = ents.map((e) => pick(e, re, ex)).filter((x) => x != null);
+    return v.length ? v.join(", ") : null;
+  };
+  const hasAmt = ents.some((e) => e.some((x) => isRobux(x.label)));
+  const total = totalRobux(ents);
   const staff = o.claimed_by ? `<@${o.claimed_by}>` : null;
   const vars = {
-    customer: `<@${o.user_id}>`, orderid: `#${pad(o.number)}`, type: o.type_label, status: statusLine(o),
-    username: v(f(/user\s*name/i, /display/i)), displayname: v(f(/display/i)), game: v(f(/game/i)), item: v(f(/item/i)),
-    amount: amt ? Number(amt.value).toLocaleString("en-US") : null, robux: amt ? rbx(parseInt0(amt.value)) : null,
-    total: o.price != null ? php(o.price) : null, staff, claimedby: staff, fields: fieldLines(o).join("\n"),
+    customer: `<@${o.user_id}>`, orderid: `#${pad(o.number)}`, type: o.type_label, status: statusLine(o), count: String(ents.length),
+    username: joined(/user\s*name/i, /display/i), displayname: joined(/display/i), game: joined(/game/i), item: joined(/item/i),
+    amount: hasAmt ? total.toLocaleString("en-US") : null, robux: hasAmt ? rbx(total) : null,
+    total: o.price != null ? php(o.price) : null, staff, claimedby: staff, fields: fieldBlock(o),
   };
-  o.fields.slice(0, 4).forEach((x, idx) => (vars[`field${idx + 1}`] = x.value));
+  (ents[0] || []).slice(0, 4).forEach((x, idx) => (vars[`field${idx + 1}`] = x.value));
   return vars;
 }
 
 function detailsEmbeds(o) {
-  const details = textEmbed("orderDetails", orderVars(o), { accent: true });
-  const form = textEmbed(
-    "orderForm",
-    { ...orderVars(o), header: o.header, formfields: o.fields.map((f) => `✦ ${shortLabel(f.label)}: ${f.value}`).join("\n") },
-    { thumb: false }
-  );
-  return [form, details];
+  const vars = orderVars(o);
+  const details = textEmbed("orderDetails", vars, { accent: true });
+  const ents = entriesOf(o);
+  const forms = ents.map((e, n) => {
+    const f = textEmbed(
+      "orderForm",
+      { ...vars, header: o.header, formfields: e.map((x) => `✦ ${shortLabel(x.label)}: ${x.value}`).join("\n"), entry: String(n + 1) },
+      { thumb: false }
+    );
+    if (ents.length > 1) f.setTitle(`✦ Order ${n + 1} of ${ents.length}`);
+    return f;
+  });
+  return [...forms, details];
 }
 
 function detailsRows(o) {
@@ -82,7 +109,17 @@ function detailsRows(o) {
       ? U.ubtn("setprice", "order:claim", !!o.closed)
       : U.ubtn("claimed", "order:claim", true);
   const editable = ["open", "processing", "awaiting_payment"].includes(o.status) && !o.closed;
-  return [row(claim, U.ubtn("editdetails", "order:form", !editable), U.ubtn("close", "ticket:close", !!o.closed))];
+  const count = entriesOf(o).length;
+  const canChange = ["open", "processing"].includes(o.status) && !o.closed;
+  return [
+    row(
+      claim,
+      U.ubtn("editdetails", "order:form", !editable),
+      U.ubtn("addentry", "order:add", !(canChange && count >= 1 && count < MAX_ENTRIES)),
+      U.ubtn("removeentry", "order:remove", !(canChange && count > 1)),
+      U.ubtn("close", "ticket:close", !!o.closed)
+    ),
+  ];
 }
 
 function confirmEmbed(o) {
@@ -273,7 +310,7 @@ async function reopenTicket(guild, ch, o) {
 }
 
 module.exports = {
-  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
   getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
   claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
 };

@@ -169,7 +169,7 @@ const order = {
         [
           `**Customer:** <@${o.user_id}>`,
           `**Type:** ${o.type_label}`,
-          ...o.fields.map((f) => `**${f.label}:** ${C.fmtVal(f)}`),
+          C.fieldBlock(o),
           `**Total:** ${php(o.price)}`,
           `**Status:** ${C.STATUS_TEXT[o.status]}${o.closed ? " • 🔒 closed" : ""}`,
           `**Processed by:** ${o.claimed_by ? `<@${o.claimed_by}>` : "—"}`,

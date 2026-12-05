@@ -108,6 +108,8 @@ const DEFAULT_BUTTONS = {
   setprice: { label: "Set Price & Confirm", emoji: "💰", style: "primary" },
   claimed: { label: "Claimed", emoji: "✅", style: "secondary" },
   claimreport: { label: "Claim Report", emoji: "📋", style: "primary" },
+  addentry: { label: "Add Another", emoji: "➕", style: "secondary" },
+  removeentry: { label: "Remove Last", emoji: "➖", style: "secondary" },
   close: { label: "Close Ticket", emoji: "🔒", style: "danger" },
   reopen: { label: "Reopen", emoji: "🔓", style: "success" },
   delete: { label: "Delete Ticket", emoji: "🗑️", style: "danger" },

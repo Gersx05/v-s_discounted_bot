@@ -84,36 +84,81 @@ async function openTicket(i, kind, type) {
 }
 
 /* ═════════════ ORDER FORM (customer) ═════════════ */
-function orderFormModal(o) {
+function orderFormModal(o, idx = 0) {
+  const ent = C.entriesOf(o)[idx] || [];
   return modal(
-    "order:mform",
-    `${o.type_label} • Order Form`,
-    o.form.map((label, idx) => ({
-      id: `f${idx}`,
+    `order:mform:${idx}`,
+    `${o.type_label} • Order ${idx + 1}`,
+    o.form.map((label, n) => ({
+      id: `f${n}`,
       label,
       max: 100,
-      value: o.fields.find((f) => f.label === label)?.value,
+      value: ent.find((f) => f.label === label)?.value,
       ph: C.isRobux(label) ? "Numbers only, e.g. 500" : `Enter ${C.shortLabel(label).toLowerCase()}`,
     }))
   );
 }
 
+const editStatuses = (i) => (isStaff(i.member) ? ["open", "processing", "awaiting_payment"] : ["open", "processing"]);
+
 H["order:form"] = async (i) => {
   const o = await C.need(i, { ownerOrStaff: true, kind: "order", notClosed: true });
   if (!o) return;
-  const staff = isStaff(i.member);
-  const allowed = staff ? ["open", "processing", "awaiting_payment"] : ["open", "processing"];
-  if (!allowed.includes(o.status)) return deny(i, "This order can no longer be edited.");
-  await i.showModal(orderFormModal(o));
+  if (!editStatuses(i).includes(o.status)) return deny(i, "This order can no longer be edited.");
+  const ents = C.entriesOf(o);
+  if (ents.length > 1) {
+    // several forms in this ticket → ask which one to edit
+    const menu = new D.StringSelectMenuBuilder()
+      .setCustomId("order:pick")
+      .setPlaceholder("Which order do you want to edit?")
+      .addOptions(ents.map((e, n) => ({ label: `Order ${n + 1} — ${e.find((x) => !C.isRobux(x.label))?.value || "…"}`.slice(0, 100), value: String(n) })));
+    return i.reply({ embeds: [themed({ thumb: false }).setDescription("✏️ Pick the order you want to change.")], components: [row(menu)], flags: EPH });
+  }
+  await i.showModal(orderFormModal(o, 0));
 };
 
-H["order:mform"] = async (i) => {
+H["order:pick"] = async (i) => {
   const o = await C.need(i, { ownerOrStaff: true, kind: "order", notClosed: true });
   if (!o) return;
-  const staff = isStaff(i.member);
-  if (!(staff ? ["open", "processing", "awaiting_payment"] : ["open", "processing"]).includes(o.status))
-    return deny(i, "This order can no longer be edited.");
-  const fields = o.form.map((label, idx) => ({ label, value: i.fields.getTextInputValue(`f${idx}`).trim() }));
+  if (!editStatuses(i).includes(o.status)) return deny(i, "This order can no longer be edited.");
+  const idx = parseInt(i.values[0], 10);
+  if (!(idx >= 0 && idx < C.entriesOf(o).length)) return deny(i, "That order no longer exists.");
+  await i.showModal(orderFormModal(o, idx));
+};
+
+const BEFORE_CONFIRM = { ownerOrStaff: true, kind: "order", notClosed: true, statuses: ["open", "processing"], msg: "You can add or remove orders only before staff confirms the price." };
+
+H["order:add"] = async (i) => {
+  const o = await C.need(i, BEFORE_CONFIRM);
+  if (!o) return;
+  const n = C.entriesOf(o).length;
+  if (n < 1) return deny(i, "Please fill out your first order form first.");
+  if (n >= C.MAX_ENTRIES) return deny(i, `You can add up to **${C.MAX_ENTRIES}** orders in one ticket.`);
+  await i.showModal(orderFormModal(o, n));
+};
+
+H["order:remove"] = async (i) => {
+  const o = await C.need(i, BEFORE_CONFIRM);
+  if (!o) return;
+  const ents = C.entriesOf(o);
+  if (ents.length < 2) return deny(i, "There’s only one order left.");
+  const rest = ents.slice(0, -1);
+  const upd = Orders.update(o.id, { fields: rest[0], more: rest.slice(1), robux: C.totalRobux(rest) || null });
+  await i.update(C.detailsPayload(upd));
+};
+
+H.mform = async (i) => {
+  let idx = parseInt(i.customId.split(":")[2], 10) || 0;
+  const o = await C.need(i, { ownerOrStaff: true, kind: "order", notClosed: true });
+  if (!o) return;
+  if (!editStatuses(i).includes(o.status)) return deny(i, "This order can no longer be edited.");
+  const ents = C.entriesOf(o);
+  if (idx >= ents.length) {
+    idx = ents.length; // adding a new one
+    if (ents.length && !["open", "processing"].includes(o.status)) return deny(i, "You can add orders only before staff confirms the price.");
+    if (ents.length >= C.MAX_ENTRIES) return deny(i, `You can add up to **${C.MAX_ENTRIES}** orders in one ticket.`);
+  }
+  const fields = o.form.map((label, n) => ({ label, value: i.fields.getTextInputValue(`f${n}`).trim() }));
   for (const f of fields) {
     if (C.isRobux(f.label)) {
       const n = parseInt0(f.value);
@@ -121,9 +166,15 @@ H["order:mform"] = async (i) => {
       f.value = String(n);
     }
   }
-  const rf = fields.find((f) => C.isRobux(f.label));
-  const upd = Orders.update(o.id, { fields, robux: rf ? parseInt0(rf.value) : null, details_msg_id: i.message?.id || o.details_msg_id });
-  await i.update(C.detailsPayload(upd));
+  const all = ents.slice();
+  all[idx] = fields;
+  const upd = Orders.update(o.id, { fields: all[0], more: all.slice(1), robux: C.totalRobux(all) || null });
+  if (i.message?.id === upd.details_msg_id) await i.update(C.detailsPayload(upd));
+  else {
+    // came from the "which order?" menu → confirm privately, refresh the ticket message
+    await i.update({ embeds: [okEmbed(`Order ${idx + 1} saved ✓`)], components: [] });
+    await C.refreshMessages(i.guild, upd);
+  }
   if (upd.confirm_msg_id) await C.refreshMessages(i.guild, upd);
 };
 
@@ -133,10 +184,11 @@ H["order:claim"] = async (i) => {
   if (!o) return;
   if (!o.fields.length) return deny(i, "The customer hasn’t submitted the order form yet.");
   if (o.claimed_by && o.claimed_by !== i.user.id && !isAdmin(i.member)) return deny(i, `This order is already claimed by <@${o.claimed_by}>.`);
-  const inputs = o.form.slice(0, 4).map((label, idx) => ({
-    id: `f${idx}`, label, max: 100, value: o.fields.find((f) => f.label === label)?.value,
-  }));
-  inputs.push({ id: "price", label: "Total Price (PHP)", max: 12, ph: "e.g. 250", value: o.price ? String(o.price) : undefined });
+  const nEnt = C.entriesOf(o).length;
+  const inputs = nEnt === 1
+    ? o.form.slice(0, 4).map((label, idx) => ({ id: `f${idx}`, label, max: 100, value: o.fields.find((f) => f.label === label)?.value }))
+    : [];
+  inputs.push({ id: "price", label: nEnt > 1 ? `Total Price (PHP) • ${nEnt} orders` : "Total Price (PHP)", max: 12, ph: "e.g. 250", value: o.price ? String(o.price) : undefined });
   await i.showModal(modal("order:mconfirm", `Confirm Order #${pad(o.number)}`, inputs));
 };
 
@@ -146,20 +198,23 @@ H["order:mconfirm"] = async (i) => {
   if (o.claimed_by && o.claimed_by !== i.user.id && !isAdmin(i.member)) return deny(i, `Already claimed by <@${o.claimed_by}>.`);
   const price = parsePrice(i.fields.getTextInputValue("price"));
   if (!price) return deny(i, "Please enter a valid price, e.g. `250` or `250.50`.");
+  const multi = C.entriesOf(o).length > 1;
   const fields = o.fields.map((f) => ({ ...f }));
-  o.form.slice(0, 4).forEach((label, idx) => {
-    const f = fields.find((x) => x.label === label);
-    if (f) f.value = i.fields.getTextInputValue(`f${idx}`).trim() || f.value;
-  });
-  for (const f of fields) if (C.isRobux(f.label)) f.value = String(parseInt0(f.value) || 0);
+  if (!multi) {
+    o.form.slice(0, 4).forEach((label, idx) => {
+      const f = fields.find((x) => x.label === label);
+      if (f) f.value = i.fields.getTextInputValue(`f${idx}`).trim() || f.value;
+    });
+    for (const f of fields) if (C.isRobux(f.label)) f.value = String(parseInt0(f.value) || 0);
+  }
   const rf = fields.find((f) => C.isRobux(f.label));
-  if (rf && Number(rf.value) < 1) return deny(i, "Robux amount must be a positive number.");
+  if (!multi && rf && Number(rf.value) < 1) return deny(i, "Robux amount must be a positive number.");
 
   await i.deferUpdate();
   const fresh = Orders.byId(o.id);
   if (!["open", "processing"].includes(fresh.status)) return notify(i, errEmbed("Someone already confirmed this order."));
   o = Orders.update(o.id, {
-    fields, robux: rf ? parseInt0(rf.value) : null, price,
+    fields, robux: multi ? o.robux : rf ? parseInt0(rf.value) : null, price,
     claimed_by: i.user.id, claimed_at: fresh.claimed_at || Date.now(), status: "awaiting_payment",
   });
   const ch = await C.syncTicket(i.guild, o);
@@ -360,7 +415,8 @@ H["pay:mreject"] = async (i) => {
 
 /* ═════════════ router ═════════════ */
 async function handle(i) {
-  const fn = H[i.customId] || (i.customId.startsWith("otype:") ? H.otype : null);
+  const id = i.customId;
+  const fn = H[id] || (id.startsWith("otype:") ? H.otype : id.startsWith("order:mform:") ? H.mform : null);
   if (fn) await fn(i);
 }
 
