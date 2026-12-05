@@ -29,7 +29,16 @@ async function postVouch(guild, u) {
     const n = pad(vouchCount());
     const e = U.textEmbed(
       "vouchPost",
-      { n, customer: `<@${u.user.id}>`, item: u.item, robux: rbx(u.robux), paid: php(u.price), feedback: u.feedback },
+      {
+        n, feedback: u.feedback,
+        customer: `<@${u.user.id}>`,
+        username: u.user.globalName || u.user.username, // Discord name of the buyer
+        roblox: u.roblox ?? null, // Roblox username(s) from the order (hidden line if none)
+        type: u.item, item: u.item, // what was bought, e.g. "RBX Plus"
+        amount: u.robux != null ? Number(u.robux).toLocaleString("en-US") : null, // 500
+        robux: rbx(u.robux), // 500 RBX
+        paid: php(u.price), total: php(u.price),
+      },
       { accent: true, thumb: false }
     );
     e.setThumbnail(u.user.displayAvatarURL({ size: 256 })).setImage(`attachment://${u.files[0].name}`);
@@ -54,7 +63,7 @@ const downloadAll = (atts) =>
 /** Posts a vouch for a real completed order (item / Robux / price always come from the saved order). */
 async function finishVouch(i, o, feedback, atts) {
   const files = await downloadAll(atts);
-  const posted = await postVouch(i.guild, { user: i.user, orderId: o.id, item: C.itemLabel(o), robux: o.robux, price: o.price, feedback, files });
+  const posted = await postVouch(i.guild, { user: i.user, orderId: o.id, item: C.itemLabel(o), roblox: C.orderVars(o).username, robux: o.robux, price: o.price, feedback, files });
   Orders.update(o.id, { vouched: 1 });
   return posted;
 }

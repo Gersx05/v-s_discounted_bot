@@ -101,7 +101,7 @@ const SAMPLE = {
 const SAMPLE_BY_KEY = {
   payment: { ...SAMPLE, method: "GCash", accountname: "V. Discounted", accountnumber: "09123456789" },
   paymentSubmitted: { ...SAMPLE, submitted: "5 minutes ago" },
-  vouchPost: { ...SAMPLE, item: "RBX Plus", paid: "₱250.00", feedback: "Fast and smooth transaction! Highly recommended." },
+  vouchPost: { ...SAMPLE, username: "Archie", roblox: "ArchieRBLX", item: "RBX Plus", paid: "₱250.00", feedback: "Fast and smooth transaction! Highly recommended." },
 };
 const ORDER_VARS = "{customer} {orderid} {type} {username} {displayname} {game} {item} {amount} {robux} {status} {total} {staff} {fields}";
 const VARS_HINT = {
@@ -109,7 +109,7 @@ const VARS_HINT = {
   ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}",
   payment: "{method} {accountname} {accountnumber} {total} {orderid} {robux} {customer} {type}",
   paymentSubmitted: "{orderid} {customer} {total} {robux} {submitted} {type}",
-  vouchPost: "{customer} {item} {robux} {paid} {feedback} {n} {shop}",
+  vouchPost: "{customer} {username} {roblox} {type} {amount} {robux} {paid} {total} {feedback} {n} {shop}",
 };
 
 const DEFAULT_BUTTONS = {

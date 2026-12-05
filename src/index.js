@@ -40,6 +40,7 @@ async function registerCommands() {
 
 client.once(Events.ClientReady, async (c) => {
   console.log(`♐ Logged in as ${c.user.tag}`);
+  console.log("✦ Build: 2026-12-05-d (vouch placeholders)");
   c.user.setActivity("V’s Discounted ♡", { type: ActivityType.Watching });
   try { await registerCommands(); } catch (e) { logErr("register", e); }
   const st = storageInfo();
