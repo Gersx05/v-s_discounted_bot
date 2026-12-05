@@ -2,7 +2,7 @@
 const fs = require("fs");
 const path = require("path");
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
-const { DATA_DIR, getCfg, setCfg, Orders } = require("../db");
+const { DATA_DIR, getCfg, setCfg, Orders, exportData, importData } = require("../db");
 const U = require("../util");
 const { TEXT_KEYS, DEFAULT_TEXTS, BUTTON_KEYS, DEFAULT_BUTTONS } = require("../theme");
 const C = require("../core");
@@ -75,6 +75,12 @@ const settings = {
     .addSubcommand((s) =>
       s.setName("style").setDescription("🪄 Message layout: classic embeds or modern container cards")
         .addStringOption((o) => o.setName("mode").setDescription("Layout").setRequired(true).addChoices({ name: "Classic embeds", value: "embed" }, { name: "Container cards (banner, text, divider, buttons)", value: "container" }))
+    )
+    .addSubcommand((s) => s.setName("backup").setDescription("💾 Download a backup of ALL your settings and orders"))
+    .addSubcommand((s) =>
+      s.setName("restore").setDescription("♻️ Restore settings and orders from a backup file")
+        .addAttachmentOption((o) => o.setName("file").setDescription("The shop-backup-….json file").setRequired(true))
+        .addBooleanOption((o) => o.setName("confirm").setDescription("Set to True — this REPLACES everything currently saved").setRequired(true))
     )
     .addSubcommand((s) =>
       s.setName("role").setDescription("Add or remove a staff/admin role")
@@ -180,6 +186,24 @@ const settings = {
         ? "Container cards are **on** for new messages.\n-# Tickets already open keep their old look, so switch between orders, not during them."
         : "Classic embeds are **on** for new messages.");
     }
+    if (sub === "backup") {
+      const { AttachmentBuilder } = require("discord.js");
+      const file = new AttachmentBuilder(Buffer.from(exportData()), { name: `shop-backup-${new Date().toISOString().slice(0, 10)}.json` });
+      return i.reply({ embeds: [okEmbed("Here’s your backup 💾 Keep it private — it contains your payment details.")], files: [file], flags: EPH });
+    }
+    if (sub === "restore") {
+      const f = i.options.getAttachment("file");
+      if (!i.options.getBoolean("confirm")) return deny(i, "Set `confirm` to **True** — restoring replaces everything currently saved.");
+      if (!f.name.toLowerCase().endsWith(".json") || f.size > 25e6) return deny(i, "Please attach a `shop-backup-….json` file.");
+      await i.deferReply({ flags: EPH });
+      try {
+        const obj = JSON.parse(await (await fetch(f.url)).text());
+        importData(obj);
+        return i.editReply({ embeds: [okEmbed(`Restored ✓ — ${(obj.orders || []).length} orders, ${(obj.vouches || []).length} vouches and all settings are back.`)] });
+      } catch (e) {
+        return i.editReply({ embeds: [U.errEmbed(`That file couldn’t be restored: ${e.message}`)] });
+      }
+    }
     if (sub === "role") {
       const type = i.options.getString("type"), add = i.options.getString("action") === "add", role = i.options.getRole("role");
       setCfg((c) => {
@@ -281,7 +305,7 @@ const payment = {
     const p = getCfg().payment;
     if (!p.name) return deny(i, "No payment account yet — use `/payment setup`.");
     const { paymentPayload } = require("../flows/orders");
-    const payload = paymentPayload({ number: 0, price: 250 }, { preview: true });
+    const payload = paymentPayload({ number: 1, price: 250, user_id: "0", type_label: "RBX Plus", status: "awaiting_payment", fields: [], more: [] }, { preview: true });
     return i.reply({ ...payload, flags: (payload.flags || 0) | EPH });
   }),
 };

@@ -11,6 +11,7 @@ const { DEFAULT_ORDER_TYPES } = require("./theme");
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const FILE = path.join(DATA_DIR, "shop.json");
+const EXISTED_AT_BOOT = fs.existsSync(FILE);
 
 let store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], seq: { orders: 0, vouches: 0 } };
 try {
@@ -169,4 +170,31 @@ const Vouches = {
   },
 };
 
-module.exports = { DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders, Templates, Vouches };
+/* ───────────── backup / restore / storage check ───────────── */
+function exportData() {
+  const out = structuredClone(store);
+  const qr = out.kv?.config?.payment?.qr;
+  if (qr && fs.existsSync(qr)) out._qr = { ext: path.extname(qr), b64: fs.readFileSync(qr).toString("base64") };
+  return JSON.stringify(out);
+}
+function importData(obj) {
+  if (!obj || typeof obj !== "object" || !obj.kv || !Array.isArray(obj.orders)) throw new Error("this doesn’t look like a shop backup");
+  const qr = obj._qr;
+  delete obj._qr;
+  store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], seq: { orders: 0, vouches: 0 }, ...obj };
+  if (qr?.b64 && store.kv.config?.payment) {
+    const p = path.join(DATA_DIR, `payment-qr${qr.ext || ".png"}`);
+    fs.writeFileSync(p, Buffer.from(qr.b64, "base64"));
+    store.kv.config.payment.qr = p;
+  }
+  save();
+}
+function storageInfo() {
+  let mounted = null; // is DATA_DIR a real mounted volume? (Linux only)
+  try {
+    mounted = fs.readFileSync("/proc/mounts", "utf8").split("\n").some((l) => l.split(" ")[1] === path.resolve(DATA_DIR));
+  } catch {}
+  return { dir: path.resolve(DATA_DIR), fromEnv: !!process.env.DATA_DIR, mounted, existed: EXISTED_AT_BOOT, orders: store.orders.length, vouches: store.vouches.length };
+}
+
+module.exports = { exportData, importData, storageInfo, DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders, Templates, Vouches };

@@ -47,11 +47,13 @@ const DEFAULT_TEXTS = {
   },
   payment: {
     title: "𓂃・ PAYMENT DETAILS",
-    description: "Please send the exact amount to the payment account below.",
+    description:
+      "Please send the exact amount to the payment account below.\n\n**Payment Method:** {method}\n**Account Name:** {accountname}\n**Account Number:** {accountnumber}\n**Amount to Pay:** {total}\n**Order Reference:** {orderid}\n\n📸 Please submit a clear screenshot of your payment receipt after completing the transaction.",
   },
   paymentSubmitted: {
     title: "♡・ PAYMENT SUBMITTED",
-    description: "Your payment proof has been submitted successfully. Please wait for staff verification.",
+    description:
+      "Your payment proof has been submitted successfully. Please wait for staff verification.\n\n**Order Reference:** {orderid}\n**Customer:** {customer}\n**Amount Paid:** {total}\n**Submitted:** {submitted}",
   },
   orderCompleted: {
     title: "୨ৎ・ ORDER COMPLETED!",
@@ -65,7 +67,8 @@ const DEFAULT_TEXTS = {
   },
   vouchPost: {
     title: "𓂃・ CUSTOMER VOUCH #{n}",
-    description: "*Thank you for trusting {shop}! ♡*",
+    description:
+      "**Customer:** {customer}\n**Item Purchased:** {item}\n**Robux Amount:** {robux}\n**Amount Paid:** {paid}\n**Feedback:** {feedback}\n\n**Transaction Proof:**\n*Thank you for trusting {shop}! ♡*",
   },
 };
 
@@ -95,10 +98,18 @@ const SAMPLE = {
   fields: "**Roblox Username:** ArchieRBLX\n**Robux Amount:** 500 RBX",
   formfields: "✦ Username: ArchieRBLX\n✦ Display Name: Archie\n✦ Robux Amount: 500",
 };
+const SAMPLE_BY_KEY = {
+  payment: { ...SAMPLE, method: "GCash", accountname: "V. Discounted", accountnumber: "09123456789" },
+  paymentSubmitted: { ...SAMPLE, submitted: "5 minutes ago" },
+  vouchPost: { ...SAMPLE, item: "RBX Plus", paid: "₱250.00", feedback: "Fast and smooth transaction! Highly recommended." },
+};
 const ORDER_VARS = "{customer} {orderid} {type} {username} {displayname} {game} {item} {amount} {robux} {status} {total} {staff} {fields}";
 const VARS_HINT = {
   orderDetails: ORDER_VARS, orderConfirmed: ORDER_VARS, orderForm: `{header} {formfields} ${ORDER_VARS}`,
-  ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}", vouchPost: "{n} {shop}",
+  ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}",
+  payment: "{method} {accountname} {accountnumber} {total} {orderid} {robux} {customer} {type}",
+  paymentSubmitted: "{orderid} {customer} {total} {robux} {submitted} {type}",
+  vouchPost: "{customer} {item} {robux} {paid} {feedback} {n} {shop}",
 };
 
 const DEFAULT_BUTTONS = {
@@ -125,4 +136,4 @@ const DEFAULT_BUTTONS = {
 };
 const BUTTON_KEYS = Object.keys(DEFAULT_BUTTONS);
 
-module.exports = { DEFAULT_BUTTONS, BUTTON_KEYS, SHOP, DEFAULT_TEXTS, DEFAULT_ORDER_TYPES, TEXT_KEYS: Object.keys(DEFAULT_TEXTS), SAMPLE, VARS_HINT };
+module.exports = { DEFAULT_BUTTONS, BUTTON_KEYS, SHOP, DEFAULT_TEXTS, DEFAULT_ORDER_TYPES, TEXT_KEYS: Object.keys(DEFAULT_TEXTS), SAMPLE, SAMPLE_BY_KEY, VARS_HINT };

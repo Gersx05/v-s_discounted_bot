@@ -257,13 +257,7 @@ H["ticket:delete"] = async (i) => {
 function paymentPayload(o, { preview = false } = {}) {
   const p = getCfg().payment;
   if (!p.name || !p.number) return null;
-  const t = U.getText("payment");
-  const e = themed({ accent: true })
-    .setTitle(t.title || "\u200b")
-    .setDescription(
-      `${t.description}\n\n**Payment Method:** ${p.method}\n**Account Name:** ${p.name}\n**Account Number:** ${p.number}\n**Amount to Pay:** ${php(o.price)}\n**Order Reference:** #${pad(o.number)}\n\n📸 Please submit a clear screenshot of your payment receipt after completing the transaction.`
-    );
-  U.applyStyle("payment", e);
+  const e = textEmbed("payment", { ...C.orderVars(o), method: p.method, accountname: p.name, accountnumber: p.number }, { accent: true });
   const files = [];
   if (p.qr && fs.existsSync(p.qr)) {
     const name = `payment-qr${path.extname(p.qr)}`;
@@ -308,13 +302,7 @@ async function submitProof(i, o, att, userMsg) {
   const buf = Buffer.from(await (await fetch(att.url)).arrayBuffer());
   const name = `payment-proof${path.extname(att.name || "") || ".png"}`;
   const upd = Orders.update(o.id, { status: "payment_submitted" });
-  const t = U.getText("paymentSubmitted");
-  const e = themed({ accent: true })
-    .setTitle(t.title || "\u200b")
-    .setDescription(
-      `${t.description}\n\n**Order Reference:** #${pad(o.number)}\n**Customer:** <@${o.user_id}>\n**Amount Paid:** ${php(o.price)}\n**Submitted:** <t:${Math.floor(Date.now() / 1000)}:R>`
-    );
-  U.applyStyle("paymentSubmitted", e);
+  const e = textEmbed("paymentSubmitted", { ...C.orderVars(upd), submitted: `<t:${Math.floor(Date.now() / 1000)}:R>` }, { accent: true });
   e.setImage(`attachment://${name}`);
   const sent = await i.channel.send({
     embeds: [e], files: [new AttachmentBuilder(buf, { name })],

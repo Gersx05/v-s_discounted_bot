@@ -1,7 +1,8 @@
 "use strict";
 require("dotenv").config();
 const { Client, GatewayIntentBits, Events, REST, Routes, ActivityType } = require("discord.js");
-const { Orders, getCfg } = require("./db");
+const { Orders, getCfg, storageInfo } = require("./db");
+const { startBackups } = require("./backup");
 const { errEmbed, EPH, logErr } = require("./util");
 const commands = require("./commands");
 const orders = require("./flows/orders");
@@ -41,8 +42,13 @@ client.once(Events.ClientReady, async (c) => {
   console.log(`♐ Logged in as ${c.user.tag}`);
   c.user.setActivity("V’s Discounted ♡", { type: ActivityType.Watching });
   try { await registerCommands(); } catch (e) { logErr("register", e); }
+  const st = storageInfo();
+  console.log(`✦ Data file: ${st.dir}/shop.json ${st.mounted === true ? "(on a mounted volume ✓)" : st.mounted === false ? "(NOT a mounted volume)" : ""} • ${st.existed ? `loaded ${st.orders} orders, ${st.vouches} vouches` : "NEW empty database"}`);
+  if (process.env.RAILWAY_ENVIRONMENT && (!st.fromEnv || st.mounted === false))
+    console.log("⚠️⚠️ WARNING: your data is NOT on a Railway Volume — it will be ERASED on every redeploy. Add a Volume mounted at /data and set the variable DATA_DIR=/data.");
   const cfg = getCfg();
-  if (!cfg.categories.opened || !cfg.channels.logs) console.log("→ Not fully configured yet. Run /setup in your server.");
+  if (!cfg.categories.opened || !cfg.channels.logs) console.log("→ Not fully configured yet. Run /setup in your server (or /settings restore with a backup file).");
+  startBackups(c);
 });
 
 client.on(Events.InteractionCreate, async (i) => {

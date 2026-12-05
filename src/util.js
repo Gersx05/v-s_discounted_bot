@@ -69,7 +69,15 @@ function getText(key, vars = {}) {
       .filter((line) => ![...line.matchAll(/\{(\w+)\}/g)].some((m) => vars[m[1]] === null))
       .join("\n")
       .replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : k === "shop" ? SHOP : m));
-  return { title: sub(o.title ?? base.title), description: sub(o.description ?? base.description) };
+  let desc = o.description ?? base.description;
+  // Texts customised before these embeds became templates: keep their wording and add the info lines back.
+  const NEW_VARS = /\{(customer|item|robux|paid|feedback|accountname|accountnumber|total|orderid)\}/;
+  if (o.description != null && !NEW_VARS.test(o.description)) {
+    const parts = base.description.split("\n\n");
+    if (key === "payment" || key === "paymentSubmitted") desc = `${o.description}\n\n${parts.slice(1).join("\n\n")}`;
+    if (key === "vouchPost") desc = `${parts.slice(0, 1)[0]}\n\n**Transaction Proof:**\n${o.description}`;
+  }
+  return { title: sub(o.title ?? base.title), description: sub(desc) };
 }
 function textEmbed(key, vars = {}, opts = {}) {
   const t = getText(key, vars);

@@ -1,13 +1,13 @@
 "use strict";
 // Full per-embed editor: /settings edit key:<embed>  →  text, color, thumbnail, banner and footer, with live preview.
 const { getCfg, setCfg } = require("../db");
-const { TEXT_KEYS, DEFAULT_TEXTS, SAMPLE, VARS_HINT } = require("../theme");
+const { TEXT_KEYS, DEFAULT_TEXTS, SAMPLE, SAMPLE_BY_KEY, VARS_HINT } = require("../theme");
 const { isAdmin, deny, btn, row, modal, validHex, isUrl, textEmbed, ButtonStyle } = require("../util");
 
 function view(key) {
   return {
     content: `-# ✏️ Editing **${key}** ・ preview uses sample data\n-# Placeholders: ${VARS_HINT[key] || "{user} {shop}"}`,
-    embeds: [textEmbed(key, SAMPLE, { accent: true })],
+    embeds: [textEmbed(key, SAMPLE_BY_KEY[key] || SAMPLE, { accent: true })],
     components: [
       row(
         btn(`tpl:text:${key}`, "Title & Text", ButtonStyle.Primary, "📝"),

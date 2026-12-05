@@ -27,13 +27,11 @@ async function postVouch(guild, u) {
   const rowId = Vouches.add({ order_id: u.orderId, user_id: u.user.id, rating: null, feedback: u.feedback });
   try {
     const n = pad(vouchCount());
-    const t = getText("vouchPost", { n });
-    const e = themed({ accent: true, thumb: false })
-      .setTitle(t.title || "\u200b")
-      .setDescription(
-        `**Customer:** <@${u.user.id}>\n**Item Purchased:** ${u.item}\n**Robux Amount:** ${rbx(u.robux)}\n**Amount Paid:** ${php(u.price)}\n**Feedback:** ${u.feedback}\n\n**Transaction Proof:**\n${t.description}`
-      );
-    U.applyStyle("vouchPost", e);
+    const e = U.textEmbed(
+      "vouchPost",
+      { n, customer: `<@${u.user.id}>`, item: u.item, robux: rbx(u.robux), paid: php(u.price), feedback: u.feedback },
+      { accent: true, thumb: false }
+    );
     e.setThumbnail(u.user.displayAvatarURL({ size: 256 })).setImage(`attachment://${u.files[0].name}`);
     // first photo sits inside the card, extra photos show right under it
     const posted = await vch.send({ embeds: [e], files: u.files.map((f) => new AttachmentBuilder(f.buf, { name: f.name })) });
