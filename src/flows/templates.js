@@ -2,7 +2,7 @@
 // Full per-embed editor: /settings edit key:<embed>  →  text, color, thumbnail, banner and footer, with live preview.
 const { getCfg, setCfg } = require("../db");
 const { TEXT_KEYS, DEFAULT_TEXTS, SAMPLE, SAMPLE_BY_KEY, VARS_HINT } = require("../theme");
-const { isAdmin, deny, btn, row, modal, validHex, isUrl, textEmbed, ButtonStyle } = require("../util");
+const { isAdmin, deny, btn, row, modal, validHex, isUrl, textEmbed, templateOf, ButtonStyle } = require("../util");
 
 function view(key) {
   return {
@@ -26,7 +26,7 @@ async function handle(i) {
   const [, act, key] = i.customId.split(":");
   if (!TEXT_KEYS.includes(key)) return deny(i, "Unknown embed.");
   const ov = getCfg().texts[key] || {};
-  const cur = { ...DEFAULT_TEXTS[key], ...ov };
+  const cur = templateOf(key);
 
   if (i.isButton()) {
     if (act === "text")

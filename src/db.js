@@ -8,7 +8,8 @@ const fs = require("fs");
 const path = require("path");
 const { DEFAULT_ORDER_TYPES } = require("./theme");
 
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
+// If a Railway Volume is attached, Railway tells us its real path — use it so a wrong DATA_DIR can’t cause data loss.
+const DATA_DIR = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || path.join(__dirname, "..", "data");
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const FILE = path.join(DATA_DIR, "shop.json");
 const EXISTED_AT_BOOT = fs.existsSync(FILE);
@@ -194,7 +195,7 @@ function storageInfo() {
   try {
     mounted = fs.readFileSync("/proc/mounts", "utf8").split("\n").some((l) => l.split(" ")[1] === path.resolve(DATA_DIR));
   } catch {}
-  return { dir: path.resolve(DATA_DIR), fromEnv: !!process.env.DATA_DIR, mounted, existed: EXISTED_AT_BOOT, orders: store.orders.length, vouches: store.vouches.length };
+  return { dir: path.resolve(DATA_DIR), fromEnv: !!process.env.DATA_DIR, volumeAttached: !!process.env.RAILWAY_VOLUME_MOUNT_PATH, mounted, existed: EXISTED_AT_BOOT, orders: store.orders.length, vouches: store.vouches.length };
 }
 
 module.exports = { exportData, importData, storageInfo, DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders, Templates, Vouches };

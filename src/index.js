@@ -44,8 +44,9 @@ client.once(Events.ClientReady, async (c) => {
   try { await registerCommands(); } catch (e) { logErr("register", e); }
   const st = storageInfo();
   console.log(`✦ Data file: ${st.dir}/shop.json ${st.mounted === true ? "(on a mounted volume ✓)" : st.mounted === false ? "(NOT a mounted volume)" : ""} • ${st.existed ? `loaded ${st.orders} orders, ${st.vouches} vouches` : "NEW empty database"}`);
-  if (process.env.RAILWAY_ENVIRONMENT && (!st.fromEnv || st.mounted === false))
-    console.log("⚠️⚠️ WARNING: your data is NOT on a Railway Volume — it will be ERASED on every redeploy. Add a Volume mounted at /data and set the variable DATA_DIR=/data.");
+  if (process.env.RAILWAY_ENVIRONMENT && !st.volumeAttached)
+    console.log("⚠️⚠️ WARNING: NO Volume is attached to this service, so your data is ERASED on every redeploy. On the project canvas: right-click → Volume → pick this service → mount path /data.");
+  else if (process.env.RAILWAY_ENVIRONMENT && st.volumeAttached) console.log(`✦ Railway Volume attached at ${process.env.RAILWAY_VOLUME_MOUNT_PATH} — your data is safe across updates.`);
   const cfg = getCfg();
   if (!cfg.categories.opened || !cfg.channels.logs) console.log("→ Not fully configured yet. Run /setup in your server (or /settings restore with a backup file).");
   startBackups(c);

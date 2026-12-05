@@ -59,9 +59,22 @@ function themed({ accent = false, banner = false, thumb = true } = {}) {
   if (banner && isUrl(t.banner)) e.setImage(t.banner);
   return e;
 }
-function getText(key, vars = {}) {
+/** The raw (un-substituted) template for an embed: saved edit, or the default. Old-style saved texts are upgraded. */
+function templateOf(key) {
   const base = DEFAULT_TEXTS[key];
   const o = getCfg().texts[key] || {};
+  let desc = o.description ?? base.description;
+  // Texts saved before these embeds became templates: keep their wording and add the info lines back.
+  const NEW_VARS = /\{(customer|item|robux|paid|feedback|accountname|accountnumber|total|orderid)\}/;
+  if (o.description != null && !NEW_VARS.test(o.description)) {
+    const parts = base.description.split("\n\n");
+    if (key === "payment" || key === "paymentSubmitted") desc = `${o.description}\n\n${parts.slice(1).join("\n\n")}`;
+    if (key === "vouchPost") desc = `${parts.slice(0, 1)[0]}\n\n**Transaction Proof:**\n${o.description}`;
+  }
+  return { title: o.title ?? base.title, description: desc };
+}
+function getText(key, vars = {}) {
+  const t = templateOf(key);
   // A line whose placeholder has no value (null) is dropped, e.g. "Game Name: {game}" on a Plus order.
   const sub = (s) =>
     String(s)
@@ -69,15 +82,7 @@ function getText(key, vars = {}) {
       .filter((line) => ![...line.matchAll(/\{(\w+)\}/g)].some((m) => vars[m[1]] === null))
       .join("\n")
       .replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : k === "shop" ? SHOP : m));
-  let desc = o.description ?? base.description;
-  // Texts customised before these embeds became templates: keep their wording and add the info lines back.
-  const NEW_VARS = /\{(customer|item|robux|paid|feedback|accountname|accountnumber|total|orderid)\}/;
-  if (o.description != null && !NEW_VARS.test(o.description)) {
-    const parts = base.description.split("\n\n");
-    if (key === "payment" || key === "paymentSubmitted") desc = `${o.description}\n\n${parts.slice(1).join("\n\n")}`;
-    if (key === "vouchPost") desc = `${parts.slice(0, 1)[0]}\n\n**Transaction Proof:**\n${o.description}`;
-  }
-  return { title: sub(o.title ?? base.title), description: sub(desc) };
+  return { title: sub(t.title), description: sub(t.description) };
 }
 function textEmbed(key, vars = {}, opts = {}) {
   const t = getText(key, vars);
@@ -219,6 +224,6 @@ const withLock = (fn) => {
 
 module.exports = {
   SHOP, EPH, pad, php, rbx, sanitize, isUrl, parseInt0, parsePrice, validHex, parseColor, hexOf, nl, logErr,
-  isAdmin, isStaff, themed, getText, textEmbed, applyStyle, errEmbed, okEmbed, notify, deny, success,
+  isAdmin, isStaff, themed, getText, templateOf, textEmbed, applyStyle, errEmbed, okEmbed, notify, deny, success,
   btn, linkBtn, row, modal, withLock, ButtonStyle, ubtn, pack, validEmoji, supportsV2, useV2,
 };
