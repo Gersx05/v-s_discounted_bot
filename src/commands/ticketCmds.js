@@ -88,8 +88,8 @@ const close = {
     const o = await C.need(i, { staff: true, notClosed: true });
     if (!o) return;
     await i.deferReply({ flags: EPH });
-    await C.closeTicket(i.guild, i.channel, o, i.user);
-    await i.editReply({ embeds: [okEmbed("Ticket closed and transcript logged.")] });
+    const r = await C.closeTicket(i.guild, i.channel, o, i.user);
+    await i.editReply({ embeds: [okEmbed(`Ticket closed and transcript logged.${C.closeNote(r)}`)] });
   },
 };
 

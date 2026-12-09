@@ -6,7 +6,7 @@
  */
 const fs = require("fs");
 const path = require("path");
-const { DEFAULT_ORDER_TYPES } = require("./theme");
+const { DEFAULT_ORDER_TYPES, DEFAULT_VOUCH_REACTIONS } = require("./theme");
 
 // If a Railway Volume is attached, Railway tells us its real path — use it so a wrong DATA_DIR can’t cause data loss.
 const DATA_DIR = process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || path.join(__dirname, "..", "data");
@@ -60,6 +60,8 @@ const DEFAULTS = {
   },
   orderTypes: DEFAULT_ORDER_TYPES,
   vouchOffset: 0,
+  vouchReactions: DEFAULT_VOUCH_REACTIONS,
+  closeDM: { enabled: true },
   texts: {},
   buttons: {},
   ui: { mode: "embed" },

@@ -143,8 +143,16 @@ H["order:remove"] = async (i) => {
   const ents = C.entriesOf(o);
   if (ents.length < 2) return deny(i, "There’s only one order left.");
   const rest = ents.slice(0, -1);
-  const upd = Orders.update(o.id, { fields: rest[0], more: rest.slice(1), robux: C.totalRobux(rest) || null });
-  await i.update(C.detailsPayload(upd));
+  let upd = Orders.update(o.id, { fields: rest[0], more: rest.slice(1), robux: C.totalRobux(rest) || null });
+  await i.deferUpdate();
+  if (!C.separate(o)) {
+    await C.deleteMsgs(i.channel, [o.details_msg_id, ...(o.form_msg_ids || [])]);
+    upd = await C.postOrderMessages(i.channel, upd);
+  } else {
+    await C.deleteMsgs(i.channel, [o.form_msg_ids[o.form_msg_ids.length - 1]]);
+    upd = Orders.update(o.id, { form_msg_ids: o.form_msg_ids.slice(0, -1) });
+    await C.refreshMessages(i.guild, upd);
+  }
 };
 
 H.mform = async (i) => {
@@ -153,7 +161,8 @@ H.mform = async (i) => {
   if (!o) return;
   if (!editStatuses(i).includes(o.status)) return deny(i, "This order can no longer be edited.");
   const ents = C.entriesOf(o);
-  if (idx >= ents.length) {
+  const adding = idx >= ents.length;
+  if (adding) {
     idx = ents.length; // adding a new one
     if (ents.length && !["open", "processing"].includes(o.status)) return deny(i, "You can add orders only before staff confirms the price.");
     if (ents.length >= C.MAX_ENTRIES) return deny(i, `You can add up to **${C.MAX_ENTRIES}** orders in one ticket.`);
@@ -168,11 +177,18 @@ H.mform = async (i) => {
   }
   const all = ents.slice();
   all[idx] = fields;
-  const upd = Orders.update(o.id, { fields: all[0], more: all.slice(1), robux: C.totalRobux(all) || null });
-  if (i.message?.id === upd.details_msg_id) await i.update(C.detailsPayload(upd));
+  let upd = Orders.update(o.id, { fields: all[0], more: all.slice(1), robux: C.totalRobux(all) || null });
+  // button on the ticket itself, or the "which order?" menu?
+  if (i.message?.id === o.details_msg_id) await i.deferUpdate();
+  else await i.update({ embeds: [okEmbed(adding ? "Order added ✓" : `Order ${idx + 1} saved ✓`)], components: [] });
+  const ch = i.channel;
+  if (!C.separate(o)) {
+    // first form (the welcome message) or a ticket from before this update → one message per embed
+    await C.deleteMsgs(ch, [o.details_msg_id, ...(o.form_msg_ids || [])]);
+    upd = await C.postOrderMessages(ch, upd);
+  } else if (adding) upd = await C.appendEntry(ch, upd);
   else {
-    // came from the "which order?" menu → confirm privately, refresh the ticket message
-    await i.update({ embeds: [okEmbed(`Order ${idx + 1} saved ✓`)], components: [] });
+    await C.editFormMsg(ch, upd, idx);
     await C.refreshMessages(i.guild, upd);
   }
   if (upd.confirm_msg_id) await C.refreshMessages(i.guild, upd);
@@ -235,8 +251,8 @@ H["ticket:close"] = async (i) => {
   const o = await C.need(i, { staff: true, notClosed: true });
   if (!o) return;
   await i.deferReply({ flags: EPH });
-  await C.closeTicket(i.guild, i.channel, o, i.user);
-  await i.editReply({ embeds: [okEmbed("Ticket closed and transcript logged.")] });
+  const r = await C.closeTicket(i.guild, i.channel, o, i.user);
+  await i.editReply({ embeds: [okEmbed(`Ticket closed and transcript logged.${C.closeNote(r)}`)] });
 };
 H["ticket:reopen"] = async (i) => {
   const o = await C.need(i, { staff: true });

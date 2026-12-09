@@ -76,6 +76,10 @@ const settings = {
       s.setName("style").setDescription("🪄 Message layout: classic embeds or modern container cards")
         .addStringOption((o) => o.setName("mode").setDescription("Layout").setRequired(true).addChoices({ name: "Classic embeds", value: "embed" }, { name: "Container cards (banner, text, divider, buttons)", value: "container" }))
     )
+    .addSubcommand((s) =>
+      s.setName("dm").setDescription("📩 Turn the “order delivered” DM (sent when a completed ticket is closed) on or off")
+        .addBooleanOption((o) => o.setName("enabled").setDescription("DM the buyer when their completed ticket is closed").setRequired(true))
+    )
     .addSubcommand((s) => s.setName("backup").setDescription("💾 Download a backup of ALL your settings and orders"))
     .addSubcommand((s) =>
       s.setName("restore").setDescription("♻️ Restore settings and orders from a backup file")
@@ -185,6 +189,11 @@ const settings = {
       return success(i, mode === "container"
         ? "Container cards are **on** for new messages.\n-# Tickets already open keep their old look, so switch between orders, not during them."
         : "Classic embeds are **on** for new messages.");
+    }
+    if (sub === "dm") {
+      const on = i.options.getBoolean("enabled");
+      setCfg((c) => { c.closeDM = { enabled: on }; });
+      return success(i, on ? "Buyers will get the DM when a **completed** ticket is closed. Edit it with `/settings edit key:closeDM`." : "The “order delivered” DM is **off**.");
     }
     if (sub === "backup") {
       const { AttachmentBuilder } = require("discord.js");
@@ -333,6 +342,14 @@ const vouch = {
         .addStringOption((o) => o.setName("item").setDescription("Admin only: item purchased, e.g. RBX Plus"))
         .addIntegerOption((o) => o.setName("robux").setDescription("Admin only: Robux amount").setMinValue(1))
         .addNumberOption((o) => o.setName("amount").setDescription("Admin only: amount paid in PHP").setMinValue(1))
+    )
+    .addSubcommand((s) =>
+      s.setName("reactions").setDescription("😍 Choose the emojis the bot adds to every vouch (admin)")
+        .addStringOption((o) => o.setName("emojis").setDescription("Paste up to 10 emojis in order, or none to turn off. Leave empty to view."))
+    )
+    .addSubcommand((s) =>
+      s.setName("react-old").setDescription("😍 Add the reactions to vouches that are already posted (admin)")
+        .addIntegerOption((o) => o.setName("limit").setDescription("How many recent messages to scan (default 200)").setMinValue(10).setMaxValue(500))
     ),
   autocomplete: (i) => require("../flows/vouch").autocomplete(i),
   execute: async (i) => {
@@ -342,6 +359,20 @@ const vouch = {
     if (sub === "count")
       return i.reply({ embeds: [themed({ accent: true }).setTitle("💙・ Total Vouches").setDescription(`**${V.vouchCount().toLocaleString()}** Archies have vouched for us so far! ♡`)] });
     if (!isAdmin(i.member)) return deny(i, "Only **admins** can use this.");
+    if (sub === "react-old") return V.reactOld(i);
+    if (sub === "reactions") {
+      const raw = i.options.getString("emojis");
+      const cur = getCfg().vouchReactions || [];
+      if (raw == null) return i.reply({ embeds: [okEmbed(`Current vouch reactions: ${cur.join(" ") || "*none*"}`)], flags: EPH });
+      if (raw.trim().toLowerCase() === "none") {
+        setCfg((c) => { c.vouchReactions = []; });
+        return success(i, "Auto-reactions are now **off**.");
+      }
+      const found = raw.match(/<a?:\w{2,32}:\d{15,25}>|\p{Extended_Pictographic}\uFE0F?/gu) || [];
+      if (!found.length) return deny(i, "I couldn’t find any emojis. Paste them like `<a:name:123…>` or normal emojis.");
+      setCfg((c) => { c.vouchReactions = found.slice(0, 10); });
+      return success(i, `New vouch posts will get: ${found.slice(0, 10).join(" ")}\n-# Run \`/vouch react-old\` to add them to existing vouches too.`);
+    }
     const ch = i.options.getChannel("channel");
     const start = i.options.getInteger("starting_count");
     setCfg((c) => {

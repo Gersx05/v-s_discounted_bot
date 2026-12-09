@@ -70,7 +70,19 @@ const DEFAULT_TEXTS = {
     description:
       "**Customer:** {customer}\n**Item Purchased:** {item}\n**Robux Amount:** {robux}\n**Amount Paid:** {paid}\n**Feedback:** {feedback}\n\n**Transaction Proof:**\n*Thank you for trusting {shop}! ♡*",
   },
+  closeDM: {
+    title: "୨ৎ・ ORDER DELIVERED",
+    description:
+      "Hi {name}! Your order **{orderid}** ({type}) has been successfully sent! ♡\n\n**Robux:** {robux}\n**Total Paid:** {total}\n\nThank you for shopping at {shop}! If you haven’t yet, please leave a vouch in our vouch channel.\n☾ See you on your next order! ✦",
+  },
 };
+
+// Reactions the bot adds to every vouch post (change with /vouch reactions)
+const DEFAULT_VOUCH_REACTIONS = [
+  "<a:verify:1578771942125735998>",
+  "<a:BlueSagittariusHeart:1577915517115699241>",
+  "<a:SaggiGif:1575457494606680074>",
+];
 
 const DEFAULT_ORDER_TYPES = [
   {
@@ -101,6 +113,7 @@ const SAMPLE = {
 const SAMPLE_BY_KEY = {
   payment: { ...SAMPLE, method: "GCash", accountname: "V. Discounted", accountnumber: "09123456789" },
   paymentSubmitted: { ...SAMPLE, submitted: "5 minutes ago" },
+  closeDM: { ...SAMPLE, name: "Archie" },
   vouchPost: { ...SAMPLE, username: "Archie", roblox: "ArchieRBLX", item: "RBX Plus", paid: "₱250.00", feedback: "Fast and smooth transaction! Highly recommended." },
 };
 const ORDER_VARS = "{customer} {orderid} {type} {username} {displayname} {game} {item} {amount} {robux} {status} {total} {staff} {fields}";
@@ -110,6 +123,7 @@ const VARS_HINT = {
   payment: "{method} {accountname} {accountnumber} {total} {orderid} {robux} {customer} {type}",
   paymentSubmitted: "{orderid} {customer} {total} {robux} {submitted} {type}",
   vouchPost: "{customer} {username} {roblox} {type} {amount} {robux} {paid} {total} {feedback} {n} {shop}",
+  closeDM: `${ORDER_VARS} {name} {ticket}`,
 };
 
 const DEFAULT_BUTTONS = {
@@ -136,4 +150,4 @@ const DEFAULT_BUTTONS = {
 };
 const BUTTON_KEYS = Object.keys(DEFAULT_BUTTONS);
 
-module.exports = { DEFAULT_BUTTONS, BUTTON_KEYS, SHOP, DEFAULT_TEXTS, DEFAULT_ORDER_TYPES, TEXT_KEYS: Object.keys(DEFAULT_TEXTS), SAMPLE, SAMPLE_BY_KEY, VARS_HINT };
+module.exports = { DEFAULT_VOUCH_REACTIONS, DEFAULT_BUTTONS, BUTTON_KEYS, SHOP, DEFAULT_TEXTS, DEFAULT_ORDER_TYPES, TEXT_KEYS: Object.keys(DEFAULT_TEXTS), SAMPLE, SAMPLE_BY_KEY, VARS_HINT };

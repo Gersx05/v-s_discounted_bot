@@ -41,15 +41,66 @@ async function postVouch(guild, u) {
       },
       { accent: true, thumb: false }
     );
-    e.setThumbnail(u.user.displayAvatarURL({ size: 256 })).setImage(`attachment://${u.files[0].name}`);
-    // first photo sits inside the card, extra photos show right under it
-    const posted = await vch.send({ embeds: [e], files: u.files.map((f) => new AttachmentBuilder(f.buf, { name: f.name })) });
+    e.setThumbnail(u.user.displayAvatarURL({ size: 256 }));
+    const embeds = [e];
+    if (u.files.length === 1) e.setImage(`attachment://${u.files[0].name}`); // one photo: inside the card
+    else
+      // 2+ photos: the card first, then every photo in order underneath (pic1, pic2, pic3 …)
+      for (const f of u.files) embeds.push(new D.EmbedBuilder().setColor(e.toJSON().color ?? 0x0b1739).setImage(`attachment://${f.name}`));
+    const posted = await vch.send({ embeds, files: u.files.map((f) => new AttachmentBuilder(f.buf, { name: f.name })) });
     Vouches.setMessage(rowId, posted.id);
+    addReactions(posted).catch(() => {}); // auto-react in the background
     return posted;
   } catch (err) {
     Vouches.remove(rowId);
     throw err;
   }
+}
+
+/* ═════════ auto reactions ═════════ */
+const emojiKey = (s) => /^<a?:\w+:(\d+)>$/.exec(s)?.[1] ?? s;
+
+/** Adds the configured reactions, in order, skipping ones the bot already added. Returns the emojis that failed. */
+async function addReactions(msg) {
+  const bad = [];
+  for (const em of getCfg().vouchReactions || []) {
+    if (msg.reactions.cache.some((r) => r.me && (r.emoji.id ?? r.emoji.name) === emojiKey(em))) continue;
+    try {
+      await msg.react(em);
+    } catch (e) {
+      bad.push(em);
+      logErr(`react ${em}`, e);
+    }
+  }
+  return bad;
+}
+
+/** /vouch react-old — react on vouch posts that are already in the channel. */
+async function reactOld(i) {
+  const vch = await i.guild.channels.fetch(getCfg().channels.vouch || "0").catch(() => null);
+  if (!vch) return deny(i, "Set the vouch channel first with `/vouch setup`.");
+  if (!(getCfg().vouchReactions || []).length) return deny(i, "No reactions are set. Use `/vouch reactions` first.");
+  const limit = i.options.getInteger("limit") || 200;
+  await i.deferReply({ flags: EPH });
+  let before, scanned = 0, checked = 0;
+  const bad = new Set();
+  try {
+    while (scanned < limit) {
+      const batch = await vch.messages.fetch({ limit: Math.min(100, limit - scanned), before });
+      if (!batch.size) break;
+      for (const m of batch.values()) {
+        scanned++;
+        if (m.author.id !== i.client.user.id || !m.embeds.length) continue;
+        (await addReactions(m)).forEach((x) => bad.add(x));
+        checked++;
+      }
+      before = batch.last().id;
+    }
+  } catch (err) {
+    logErr("react-old", err);
+  }
+  const note = bad.size ? `\n⚠️ I couldn’t use: ${[...bad].join(" ")} — the bot must be in the server that owns the emoji, with **Add Reactions** + **Use External Emojis**.` : "";
+  await i.editReply({ embeds: [okEmbed(`Done! Checked **${checked}** vouch posts (scanned ${scanned} messages).${note}`)] }).catch(() => {});
 }
 
 const downloadAll = (atts) =>
@@ -228,4 +279,4 @@ async function handle(i) {
   if (i.customId === "vouch:mtext") return submitText(i);
 }
 
-module.exports = { handle, vouchCount, addVouch, autocomplete };
+module.exports = { handle, vouchCount, addVouch, autocomplete, reactOld };

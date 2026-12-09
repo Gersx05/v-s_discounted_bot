@@ -85,21 +85,22 @@ function orderVars(o) {
   return vars;
 }
 
-function detailsEmbeds(o) {
-  const vars = orderVars(o);
-  const details = textEmbed("orderDetails", vars, { accent: true });
+// New-style tickets keep every embed in its OWN message (easy to copy on phones). form_msg_ids marks them.
+const separate = (o) => Array.isArray(o.form_msg_ids);
+
+function formEmbedFor(o, n) {
   const ents = entriesOf(o);
-  const forms = ents.map((e, n) => {
-    const f = textEmbed(
-      "orderForm",
-      { ...vars, header: o.header, formfields: e.map((x) => `✦ ${shortLabel(x.label)}: ${x.value}`).join("\n"), entry: String(n + 1) },
-      { thumb: false }
-    );
-    if (ents.length > 1) f.setTitle(`✦ Order ${n + 1} of ${ents.length}`);
-    return f;
-  });
-  return [...forms, details];
+  const f = textEmbed(
+    "orderForm",
+    { ...orderVars(o), header: o.header, formfields: ents[n].map((x) => `✦ ${shortLabel(x.label)}: ${x.value}`).join("\n"), entry: String(n + 1) },
+    { thumb: false }
+  );
+  if (ents.length > 1) f.setTitle(`✦ Order ${n + 1} of ${ents.length}`);
+  return f;
 }
+const detailsEmbed = (o) => textEmbed("orderDetails", orderVars(o), { accent: true });
+// old-style: one message holding every embed (tickets opened before this update keep working)
+const detailsEmbeds = (o) => [...entriesOf(o).map((_, n) => formEmbedFor(o, n)), detailsEmbed(o)];
 
 function detailsRows(o) {
   const claim =
@@ -128,7 +129,8 @@ function confirmEmbed(o) {
 const confirmRows = (o) => [
   row(U.ubtn("pay", "pay:start", !(o.status === "awaiting_payment" && !o.closed))),
 ];
-const detailsPayload = (o) => U.pack(detailsEmbeds(o), detailsRows(o));
+const detailsPayload = (o) => (separate(o) ? U.pack([detailsEmbed(o)], detailsRows(o)) : U.pack(detailsEmbeds(o), detailsRows(o)));
+const formPayload = (o, n) => U.pack([formEmbedFor(o, n)], []);
 const confirmPayload = (o) => U.pack([confirmEmbed(o)], confirmRows(o));
 
 /* ═════════════ channel plumbing ═════════════ */
@@ -160,6 +162,31 @@ async function syncTicket(guild, o) {
   return ch;
 }
 
+const deleteMsgs = async (ch, ids) => {
+  for (const id of ids.filter(Boolean)) await ch.messages.delete(id).catch(() => {});
+};
+
+/** Every order form as its own message, then the ORDER DETAILS card (with the buttons) last. */
+async function postOrderMessages(ch, o) {
+  const ids = [];
+  for (let n = 0; n < entriesOf(o).length; n++) ids.push((await ch.send(formPayload(o, n))).id);
+  const d = await ch.send(detailsPayload({ ...o, form_msg_ids: ids }));
+  return Orders.update(o.id, { form_msg_ids: ids, details_msg_id: d.id });
+}
+/** A new order form goes in as its own message; the details card moves back to the bottom. */
+async function appendEntry(ch, o) {
+  const m = await ch.send(formPayload(o, entriesOf(o).length - 1));
+  await deleteMsgs(ch, [o.details_msg_id]);
+  const ids = [...(o.form_msg_ids || []), m.id];
+  const d = await ch.send(detailsPayload({ ...o, form_msg_ids: ids }));
+  return Orders.update(o.id, { form_msg_ids: ids, details_msg_id: d.id });
+}
+async function editFormMsg(ch, o, n) {
+  const id = (o.form_msg_ids || [])[n];
+  const m = id ? await ch.messages.fetch(id).catch(() => null) : null;
+  if (m) await m.edit(formPayload(o, n)).catch((e) => logErr("edit form", e));
+}
+
 async function refreshMessages(guild, o) {
   const ch = await getChannel(guild, o);
   if (!ch) return;
@@ -168,7 +195,10 @@ async function refreshMessages(guild, o) {
     const m = await ch.messages.fetch(id).catch(() => null);
     if (m) await m.edit(payload).catch((e) => logErr("refresh", e));
   };
-  if (o.kind === "order" && o.fields.length) await edit(o.details_msg_id, detailsPayload(o));
+  if (o.kind === "order" && o.fields.length) {
+    await edit(o.details_msg_id, detailsPayload(o));
+    if (separate(o)) for (let n = 0; n < o.form_msg_ids.length; n++) await edit(o.form_msg_ids[n], formPayload(o, n));
+  }
   if (o.confirm_msg_id) await edit(o.confirm_msg_id, confirmPayload(o));
 }
 
@@ -290,6 +320,23 @@ async function logTranscript(guild, ch, o, by) {
   return t;
 }
 
+/** "Your order has been sent" DM — only for completed orders, once, and only if enabled (/settings dm). */
+async function sendCloseDM(guild, ch, o) {
+  if (o.kind !== "order" || o.status !== "done" || o.close_dm_sent) return null;
+  if (getCfg().closeDM?.enabled === false) return null;
+  try {
+    const user = await guild.client.users.fetch(o.user_id);
+    const e = textEmbed("closeDM", { ...orderVars(o), name: user.globalName || user.username, ticket: `#${ch.name}`, user: `<@${o.user_id}>` });
+    await user.send({ embeds: [e] });
+    Orders.update(o.id, { close_dm_sent: 1 });
+    return true;
+  } catch (e) {
+    logErr("close DM", e);
+    return false;
+  }
+}
+const closeNote = (r) => (r?.dm === true ? "\n-# The buyer was sent a DM ✓" : r?.dm === false ? "\n-# I couldn’t DM the buyer — their DMs may be closed." : "");
+
 async function closeTicket(guild, ch, o, by) {
   await logTranscript(guild, ch, o, by);
   o = Orders.update(o.id, { closed: 1 });
@@ -299,7 +346,8 @@ async function closeTicket(guild, ch, o, by) {
     embeds: [themed({ thumb: false }).setTitle("🔒・ Ticket Closed").setDescription(`Closed by <@${by.id}>.\nA transcript was saved to the logs.`)],
     components: [row(U.ubtn("reopen", "ticket:reopen"), U.ubtn("delete", "ticket:delete"))],
   });
-  return o;
+  const dm = await sendCloseDM(guild, ch, o);
+  return { order: o, dm };
 }
 
 async function reopenTicket(guild, ch, o) {
@@ -310,7 +358,7 @@ async function reopenTicket(guild, ch, o) {
 }
 
 module.exports = {
-  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
   getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
   claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
 };

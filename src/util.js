@@ -54,7 +54,8 @@ function isStaff(member, cfg = getCfg()) {
 function themed({ accent = false, banner = false, thumb = true } = {}) {
   const t = getCfg().theme;
   const e = new EmbedBuilder().setColor(parseColor(accent ? t.accent : t.color));
-  e.setFooter({ text: t.footer || SHOP, iconURL: isUrl(t.footerIcon) ? t.footerIcon : undefined });
+  // an empty footer (set with /settings theme footer:none) means "no footer at all"
+  if (t.footer !== "") e.setFooter({ text: t.footer ?? SHOP, iconURL: isUrl(t.footerIcon) ? t.footerIcon : undefined });
   if (thumb && isUrl(t.thumbnail)) e.setThumbnail(t.thumbnail);
   if (banner && isUrl(t.banner)) e.setImage(t.banner);
   return e;
