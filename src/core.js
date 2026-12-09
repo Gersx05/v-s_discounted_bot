@@ -217,6 +217,10 @@ async function settlePaymentMsg(ch, o, text) {
   if (!m || !m.embeds[0]) return;
   const { EmbedBuilder } = require("discord.js");
   const e = EmbedBuilder.from(m.embeds[0]).addFields({ name: "Verification", value: text });
+  // Point at the attached file again (not its web link). Otherwise Discord also shows the photo as a loose
+  // attachment above the card after the edit.
+  const photo = m.attachments.first();
+  if (photo) e.setImage(`attachment://${photo.name}`);
   await m.edit({ embeds: [e], components: [] }).catch((er) => logErr("settle", er));
 }
 
