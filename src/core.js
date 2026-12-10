@@ -239,8 +239,35 @@ async function claimOrder(guild, o, staffId) {
   return o;
 }
 
+const fmtNum = (n) => (Number.isInteger(n) ? n.toLocaleString("en-US") : Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+
+/** Anything paid above the set price is a tip → announced in the tips channel. */
+async function postTip(guild, o, tip) {
+  try {
+    const id = getCfg().channels.tips;
+    const ch = id ? await guild.channels.fetch(id).catch(() => null) : null;
+    if (!ch) return false;
+    const user = await guild.client.users.fetch(o.user_id).catch(() => null);
+    const e = textEmbed(
+      "tipPost",
+      { ...orderVars(o), username: user ? user.globalName || user.username : "Someone", customer: `<@${o.user_id}>`, amount: fmtNum(tip), tip: php(tip), paid: php(o.paid_amount), total: php(o.price) },
+      { accent: true, thumb: false }
+    );
+    await ch.send({ embeds: [e] });
+    return true;
+  } catch (e) {
+    logErr("tip", e);
+    return false;
+  }
+}
+
 async function markPaid(guild, ch, o, staffId, how = "Verified") {
   o = Orders.update(o.id, { status: "paid", verified_by: staffId, paid_at: Date.now() });
+  const tip = o.paid_amount && o.price && o.paid_amount > o.price ? Math.round((o.paid_amount - o.price) * 100) / 100 : 0;
+  if (tip > 0) {
+    o = Orders.update(o.id, { tip });
+    await postTip(guild, o, tip);
+  }
   await settlePaymentMsg(ch, o, `✅ ${how} by <@${staffId}>`);
   await syncTicket(guild, o);
   await refreshMessages(guild, o);
@@ -362,7 +389,7 @@ async function reopenTicket(guild, ch, o) {
 }
 
 module.exports = {
-  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, postTip, fmtNum, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
   getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
   claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
 };

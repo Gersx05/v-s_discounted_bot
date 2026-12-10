@@ -42,17 +42,17 @@ const settings = {
     )
     .addSubcommand((s) =>
       s.setName("text").setDescription("Edit the wording of a bot embed ({shop} {user} {method} {ticket} {n})")
-        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
+        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).setAutocomplete(true))
         .addStringOption((o) => o.setName("title").setDescription("New title"))
         .addStringOption((o) => o.setName("description").setDescription("New description (use \\n for new lines)"))
     )
     .addSubcommand((s) =>
       s.setName("edit").setDescription("✏️ Full embed editor: text, color, images & footer (with live preview)")
-        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
+        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).setAutocomplete(true))
     )
     .addSubcommand((s) =>
       s.setName("text-reset").setDescription("Restore an embed’s default wording")
-        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).addChoices(...TEXT_KEYS.map((k) => ({ name: k, value: k }))))
+        .addStringOption((o) => o.setName("key").setDescription("Which embed").setRequired(true).setAutocomplete(true))
     )
     .addSubcommand((s) =>
       s.setName("panel").setDescription("Customize the panel button labels/emojis")
@@ -94,6 +94,8 @@ const settings = {
     ),
   execute: guard(async (i) => {
     const sub = i.options.getSubcommand();
+    if (["text", "edit", "text-reset"].includes(sub) && !TEXT_KEYS.includes(i.options.getString("key")))
+      return deny(i, "I don’t know that embed. Start typing the `key` and pick one from the list.");
     if (sub === "view") {
       const c = getCfg();
       const ch = (id) => (id ? `<#${id}>` : "*not set*");
@@ -223,6 +225,11 @@ const settings = {
       return success(i, `${add ? "Added" : "Removed"} ${role} ${add ? "to" : "from"} **${type}** roles.`);
     }
   }),
+};
+
+settings.autocomplete = (i) => {
+  const q = String(i.options.getFocused()).toLowerCase();
+  return i.respond(TEXT_KEYS.filter((k) => k.toLowerCase().includes(q)).slice(0, 25).map((k) => ({ name: k, value: k })));
 };
 
 /* ───────── /form (order types + forms) ───────── */
@@ -415,6 +422,7 @@ const stats = {
         { name: "📦 Total orders", value: String(orders.length), inline: true },
         { name: "⏳ Active", value: `${active.length} (${awaiting} awaiting verification)`, inline: true },
         { name: "📋 Open reports", value: String(reports), inline: true },
+        { name: "💸 Tips received", value: php(Orders.all().reduce((sum, x) => sum + (x.tip || 0), 0)), inline: true },
         { name: "💙 Vouches", value: String(require("../flows/vouch").vouchCount()), inline: true },
         { name: "👑 Top Archies", value: top.length ? top.map((t, n) => `${medals[n]} <@${t.user_id}> — ${php(t.s)} (${t.c})`).join("\n") : "*No completed orders yet*" }
       );

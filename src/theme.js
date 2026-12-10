@@ -53,7 +53,7 @@ const DEFAULT_TEXTS = {
   paymentSubmitted: {
     title: "♡・ PAYMENT SUBMITTED",
     description:
-      "Your payment proof has been submitted successfully. Please wait for staff verification.\n\n**Order Reference:** {orderid}\n**Customer:** {customer}\n**Amount Paid:** {total}\n**Submitted:** {submitted}",
+      "Your payment proof has been submitted successfully. Please wait for staff verification.\n\n**Order Reference:** {orderid}\n**Customer:** {customer}\n**Amount Paid:** {paidamount}\n**Tip:** {tip}\n**Submitted:** {submitted}",
   },
   orderCompleted: {
     title: "୨ৎ・ ORDER COMPLETED!",
@@ -76,6 +76,42 @@ const DEFAULT_TEXTS = {
       "Hi {name}! Your order **{orderid}** ({type}) has been successfully sent! ♡\n\n**Robux:** {robux}\n**Total Paid:** {total}\n\nThank you for shopping at {shop}! If you haven’t yet, please leave a vouch in our vouch channel.\n☾ See you on your next order! ✦",
   },
 };
+
+const _MORE_TEXTS = {
+  tipPost: {
+    title: "",
+    description:
+      "<a:darkbluearrow:1577916172500865085>  ✦ **{username}** just tipped our shop **₱{amount}**! Thank you so much! <a:BlueSagittariusHeart:1577915517115699241>",
+  },
+  giveaway: {
+    title: "🎉・ GIVEAWAY",
+    description:
+      "{description}\n\n**{prize}**\n\n✦ Hosted by: {host}\n✦ Winners: **{winners}**\n✦ Entries: **{entries}**\n✦ Started: {started}\n✦ Ends: {ends}\n\nPress the button below to join! 🎉",
+  },
+  giveawayEnded: {
+    title: "🎉・ GIVEAWAY ENDED",
+    description: "**{prize}**\n\n✦ Hosted by: {host}\n✦ Winners: {winnerlist}\n✦ Entries: **{entries}**\n✦ Started: {startedat}\n✦ Ended: {endedat}",
+  },
+  giveawayWinners: {
+    title: "୨ৎ・ WINNERS!",
+    description: "Congratulations {winnerlist}! 🎉\nYou won **{prize}**!\n\n✦ Hosted by: {host}\n✦ Entries: **{entries}**\n[Jump to the giveaway]({link})",
+  },
+  giveawayReroll: {
+    title: "🔁・ REROLLED",
+    description: "New winner: {winnerlist}\nCongratulations, you won **{prize}**! 🎉\n\n[Jump to the giveaway]({link})",
+  },
+  giveawayJoined: { title: "", description: "🎉 You’re in! Good luck winning **{prize}** ♡\n-# Press the button again to leave." },
+  giveawayLeft: { title: "", description: "You left the giveaway for **{prize}**." },
+  inviteStats: {
+    title: "📨・ INVITE STATS",
+    description:
+      "{user}\n\n✦ Total invites: **{total}**\n✦ Still in the server: **{joined}**\n✦ Left: **{left}**\n✦ Rank: **{rank}**\n\n**Still here**\n{joinedlist}\n\n**Left**\n{leftlist}",
+  },
+  inviteBoard: { title: "🏆・ INVITE LEADERBOARD", description: "{list}" },
+  inviteJoin: { title: "", description: "✦ {member} joined — invited by {inviter} (**{total}** invites)" },
+  inviteLeave: { title: "", description: "✦ **{membername}** left — they were invited by {inviter}" },
+};
+Object.assign(DEFAULT_TEXTS, _MORE_TEXTS);
 
 // Reactions the bot adds to every vouch post (change with /vouch reactions)
 const DEFAULT_VOUCH_REACTIONS = [
@@ -114,6 +150,17 @@ const SAMPLE_BY_KEY = {
   payment: { ...SAMPLE, method: "GCash", accountname: "V. Discounted", accountnumber: "09123456789" },
   paymentSubmitted: { ...SAMPLE, submitted: "5 minutes ago" },
   closeDM: { ...SAMPLE, name: "Archie" },
+  tipPost: { ...SAMPLE, username: "Archie", amount: "50", tip: "₱50.00" },
+  giveaway: { ...SAMPLE, description: "Join and win!", prize: "1,000 Robux", host: "@Owner", winners: "2", entries: "37", started: "2 hours ago", ends: "in 22 hours", winnerlist: "@Archie, @Bea", link: "https://discord.com" },
+  giveawayEnded: { ...SAMPLE, prize: "1,000 Robux", host: "@Owner", winnerlist: "@Archie, @Bea", entries: "37", startedat: "Dec 9, 10:00 AM", endedat: "Dec 10, 10:00 AM" },
+  giveawayWinners: { ...SAMPLE, prize: "1,000 Robux", host: "@Owner", winnerlist: "@Archie, @Bea", entries: "37", link: "https://discord.com" },
+  giveawayReroll: { ...SAMPLE, prize: "1,000 Robux", winnerlist: "@Cara", link: "https://discord.com" },
+  giveawayJoined: { ...SAMPLE, prize: "1,000 Robux" },
+  giveawayLeft: { ...SAMPLE, prize: "1,000 Robux" },
+  inviteStats: { ...SAMPLE, user: "@Archie", total: "12", joined: "9", left: "3", rank: "#2", joinedlist: "@Bea @Cara @Dan", leftlist: "**eli**, **fay**" },
+  inviteBoard: { ...SAMPLE, list: "🥇 @Archie — **12** invites (9 here • 3 left)\\n🥈 @Bea — **8** invites (8 here • 0 left)" },
+  inviteJoin: { ...SAMPLE, member: "@Newbie", inviter: "@Archie", total: "13" },
+  inviteLeave: { ...SAMPLE, membername: "Newbie", inviter: "@Archie" },
   vouchPost: { ...SAMPLE, username: "Archie", roblox: "ArchieRBLX", item: "RBX Plus", paid: "₱250.00", feedback: "Fast and smooth transaction! Highly recommended." },
 };
 const ORDER_VARS = "{customer} {orderid} {type} {username} {displayname} {game} {item} {amount} {robux} {status} {total} {staff} {fields}";
@@ -121,9 +168,20 @@ const VARS_HINT = {
   orderDetails: ORDER_VARS, orderConfirmed: ORDER_VARS, orderForm: `{header} {formfields} ${ORDER_VARS}`,
   ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}",
   payment: "{method} {accountname} {accountnumber} {total} {orderid} {robux} {customer} {type}",
-  paymentSubmitted: "{orderid} {customer} {total} {robux} {submitted} {type}",
+  paymentSubmitted: "{orderid} {customer} {total} {paidamount} {tip} {robux} {submitted} {type}",
   vouchPost: "{customer} {username} {roblox} {type} {amount} {robux} {paid} {total} {feedback} {n} {shop}",
   closeDM: `${ORDER_VARS} {name} {ticket}`,
+  tipPost: "{username} {customer} {amount} {tip} {total} {paid} {orderid} {type}",
+  giveaway: "{prize} {description} {host} {hostname} {winners} {entries} {started} {startedat} {ends} {endsat} {id}",
+  giveawayEnded: "{prize} {host} {winnerlist} {winners} {entries} {startedat} {endedat} {ends} {id}",
+  giveawayWinners: "{winnerlist} {prize} {host} {winners} {entries} {link} {id}",
+  giveawayReroll: "{winnerlist} {prize} {host} {entries} {link} {id}",
+  giveawayJoined: "{prize} {entries} {ends}",
+  giveawayLeft: "{prize} {entries}",
+  inviteStats: "{user} {total} {joined} {left} {rank} {joinedlist} {leftlist} {legacy}",
+  inviteBoard: "{list}",
+  inviteJoin: "{member} {membername} {inviter} {total}",
+  inviteLeave: "{member} {membername} {inviter}",
 };
 
 const DEFAULT_BUTTONS = {
@@ -146,6 +204,7 @@ const DEFAULT_BUTTONS = {
   vouch: { label: "Leave a Vouch", emoji: "💙", style: "primary" },
   panel_orders: { label: "Orders", emoji: "🛒", style: "primary" },
   panel_reports: { label: "Reports", emoji: "📋", style: "secondary" },
+  gw_join: { label: "Join", emoji: "🎉", style: "primary" },
   ordertype: { label: "RBX Plus", emoji: "💎", style: "primary" },
 };
 const BUTTON_KEYS = Object.keys(DEFAULT_BUTTONS);

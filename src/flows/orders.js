@@ -312,13 +312,14 @@ console.log(`✦ Payment proof pop-up with file upload: ${FILE_MODAL ? "supporte
 const PROOF_GUARD = { owner: true, kind: "order", notClosed: true, statuses: ["awaiting_payment"], msg: "Proof was already submitted, or payment isn’t open." };
 
 /** Posts the PAYMENT SUBMITTED embed with the receipt and asks staff to verify. */
-async function submitProof(i, o, att, userMsg) {
+async function submitProof(i, o, att, userMsg, paidAmount = null) {
   const fresh = Orders.byId(o.id);
   if (fresh.status !== "awaiting_payment") return false;
   const buf = Buffer.from(await (await fetch(att.url)).arrayBuffer());
   const name = `payment-proof${path.extname(att.name || "") || ".png"}`;
-  const upd = Orders.update(o.id, { status: "payment_submitted" });
-  const e = textEmbed("paymentSubmitted", { ...C.orderVars(upd), submitted: `<t:${Math.floor(Date.now() / 1000)}:R>` }, { accent: true });
+  const upd = Orders.update(o.id, { status: "payment_submitted", paid_amount: paidAmount || o.price });
+  const tipAmt = Math.max(0, Math.round((upd.paid_amount - upd.price) * 100) / 100);
+  const e = textEmbed("paymentSubmitted", { ...C.orderVars(upd), submitted: `<t:${Math.floor(Date.now() / 1000)}:R>`, paidamount: php(upd.paid_amount), tip: tipAmt > 0 ? php(tipAmt) : null }, { accent: true });
   e.setImage(`attachment://${name}`);
   const sent = await i.channel.send({
     embeds: [e], files: [new AttachmentBuilder(buf, { name })],
@@ -342,7 +343,13 @@ H["pay:proof"] = async (i) => {
           new D.LabelBuilder()
             .setLabel("Payment receipt screenshot")
             .setDescription("Attach a clear screenshot of your receipt, then press Submit.")
-            .setFileUploadComponent(new D.FileUploadBuilder().setCustomId("proof").setMinValues(1).setMaxValues(1).setRequired(true))
+            .setFileUploadComponent(new D.FileUploadBuilder().setCustomId("proof").setMinValues(1).setMaxValues(1).setRequired(true)),
+          new D.LabelBuilder()
+            .setLabel("Amount you sent (₱)")
+            .setDescription("Leave as is. Only change it if you sent MORE than the total — the extra is a tip ♡")
+            .setTextInputComponent(
+              new D.TextInputBuilder().setCustomId("amount").setStyle(D.TextInputStyle.Short).setRequired(false).setMaxLength(12).setValue(String(o.price))
+            )
         )
     );
   }
@@ -375,9 +382,16 @@ H["pay:mproof"] = async (i) => {
   if (!o) return;
   const att = i.fields.getUploadedFiles("proof")?.first();
   if (!att || !isImg(att)) return deny(i, "Please attach an **image** (screenshot) of your receipt.");
+  const raw = (i.fields.getTextInputValue("amount") || "").trim();
+  let paid = null;
+  if (raw) {
+    paid = parsePrice(raw);
+    if (!paid) return deny(i, "Please enter the amount as a number, e.g. `560`.");
+    if (paid + 0.001 < o.price) return deny(i, `That’s less than the total (${php(o.price)}). Please send the full amount, or tell staff.`);
+  }
   await i.deferReply({ flags: EPH });
   try {
-    const ok = await submitProof(i, o, att, null);
+    const ok = await submitProof(i, o, att, null, paid);
     await i.editReply({ embeds: [ok ? okEmbed("Payment proof submitted! ✓ Staff will verify it shortly.") : errEmbed("Proof was already submitted.")] });
   } catch (err) {
     logErr("payment proof", err);
@@ -393,7 +407,7 @@ H["pay:verify"] = async (i) => {
   const upd = await C.markPaid(i.guild, i.channel, o, i.user.id);
   await i.channel.send({
     content: `<@${o.user_id}>`,
-    embeds: [okEmbed(`Payment **verified** by <@${i.user.id}>! Your order #${pad(upd.number)} is now being prepared. ♡`)],
+    embeds: [okEmbed(`Payment **verified** by <@${i.user.id}>! Your order #${pad(upd.number)} is now being prepared. ♡${upd.tip ? `\nThank you for the **${php(upd.tip)}** tip! ♡` : ""}`)],
   });
 };
 

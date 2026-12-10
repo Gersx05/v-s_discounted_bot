@@ -14,6 +14,8 @@ const ITEMS = [
   { id: "reports", label: "Reports category (optional)", path: ["categories", "reports"], kind: "cat", emoji: "📝", optional: true },
   { id: "logs", label: "Logs channel (transcripts)", path: ["channels", "logs"], kind: "text", emoji: "📜" },
   { id: "vouch", label: "Vouch channel", path: ["channels", "vouch"], kind: "text", emoji: "💙" },
+  { id: "tips", label: "Tips channel", path: ["channels", "tips"], kind: "text", emoji: "💸", optional: true },
+  { id: "invitelog", label: "Invite log channel (optional)", path: ["channels", "inviteLog"], kind: "text", emoji: "📨", optional: true },
   { id: "staff", label: "Staff roles", path: ["roles", "staff"], kind: "roles", emoji: "🛡️" },
   { id: "admin", label: "Admin roles", path: ["roles", "admin"], kind: "roles", emoji: "👑" },
 ];

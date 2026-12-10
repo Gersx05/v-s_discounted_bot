@@ -58,15 +58,18 @@ const price = {
 };
 
 const paid = {
-  data: cmd("paid", "✅ Manually verify payment for this order"),
+  data: cmd("paid", "✅ Manually verify payment for this order").addNumberOption((o) => o.setName("amount").setDescription("Amount actually received in PHP — anything above the price becomes a tip").setMinValue(1)),
   async execute(i) {
     const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: ["processing", "awaiting_payment", "payment_submitted"], msg: "This order isn’t waiting for payment verification." });
     if (!o) return;
     if (!o.price) return deny(i, "Set a price first with `/price`.");
     if (i.user.id === o.user_id && !isAdmin(i.member)) return deny(i, "You can’t verify your own payment.");
+    const amt = i.options.getNumber("amount");
+    if (amt && amt + 0.001 < o.price) return deny(i, `That’s less than the price (${php(o.price)}).`);
     await i.deferReply({ flags: EPH });
-    await C.markPaid(i.guild, i.channel, o, i.user.id, "Manually verified");
-    await i.channel.send({ content: `<@${o.user_id}>`, embeds: [okEmbed(`Payment **verified** by <@${i.user.id}>! Your order #${pad(o.number)} is now being prepared. ♡`)] });
+    const cur = amt ? Orders.update(o.id, { paid_amount: amt }) : o;
+    const done = await C.markPaid(i.guild, i.channel, cur, i.user.id, "Manually verified");
+    await i.channel.send({ content: `<@${o.user_id}>`, embeds: [okEmbed(`Payment **verified** by <@${i.user.id}>! Your order #${pad(o.number)} is now being prepared. ♡${done.tip ? `\nThank you for the **${php(done.tip)}** tip! ♡` : ""}`)] });
     await i.editReply({ embeds: [okEmbed("Marked as paid.")] });
   },
 };

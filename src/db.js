@@ -14,13 +14,17 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 const FILE = path.join(DATA_DIR, "shop.json");
 const EXISTED_AT_BOOT = fs.existsSync(FILE);
 
-let store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], seq: { orders: 0, vouches: 0 } };
+let store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], giveaways: [], invites: [], seq: { orders: 0, vouches: 0, giveaways: 0 } };
 try {
   if (fs.existsSync(FILE)) store = { ...store, ...JSON.parse(fs.readFileSync(FILE, "utf8")) };
 } catch (e) {
   console.error("⚠️ shop.json could not be read, keeping a copy and starting fresh:", e.message);
   try { fs.copyFileSync(FILE, `${FILE}.corrupt-${Date.now()}`); } catch {}
 }
+
+store.giveaways = store.giveaways || [];
+store.invites = store.invites || [];
+store.seq = { orders: 0, vouches: 0, giveaways: 0, ...store.seq };
 
 function save() {
   const tmp = `${FILE}.tmp`;
@@ -36,7 +40,7 @@ const delKV = (k) => { delete store.kv[k]; save(); };
 
 const DEFAULTS = {
   categories: { opened: null, claimed: null, paid: null, done: null, reports: null },
-  channels: { logs: null, vouch: null },
+  channels: { logs: null, vouch: null, tips: null, inviteLog: null },
   roles: { staff: [], admin: [] },
   payment: { method: "GCash", name: null, number: null, qr: null },
   naming: {
@@ -173,6 +177,61 @@ const Vouches = {
   },
 };
 
+/* ───────────── giveaways ───────────── */
+const Giveaways = {
+  create(g) {
+    const row = { id: ++store.seq.giveaways, status: "running", entries: [], winner_ids: [], started_at: Date.now(), ...clone(g) };
+    store.giveaways.push(row);
+    save();
+    return clone(row);
+  },
+  byId: (id) => clone(store.giveaways.find((g) => g.id === id)),
+  all: () => clone(store.giveaways),
+  running: () => clone(store.giveaways.filter((g) => g.status === "running")),
+  update(id, patch) {
+    const g = store.giveaways.find((x) => x.id === id);
+    if (!g) return null;
+    Object.assign(g, clone(patch));
+    save();
+    return clone(g);
+  },
+};
+
+/* ───────────── invite tracker ───────────── */
+const Invites = {
+  upsertJoin({ user_id, tag, inviter_id, code }) {
+    let r = store.invites.find((x) => x.user_id === user_id);
+    if (r) Object.assign(r, { tag, inviter_id, code, joined_at: Date.now(), left_at: null });
+    else store.invites.push((r = { user_id, tag, inviter_id, code, joined_at: Date.now(), left_at: null }));
+    save();
+    return clone(r);
+  },
+  markLeft(user_id) {
+    const r = store.invites.find((x) => x.user_id === user_id);
+    if (r && !r.left_at) { r.left_at = Date.now(); save(); }
+    return clone(r);
+  },
+  legacy: () => store.kv.invite_legacy || {},
+  setLegacy(map) { store.kv.invite_legacy = clone(map); save(); },
+  rows: (inviterId) => clone(store.invites.filter((r) => r.inviter_id === inviterId)),
+  codeCount: (code) => store.invites.filter((r) => r.code === code).length,
+  /** total = tracked joins + joins from before tracking started; joined/left are tracked joins only */
+  stats(inviterId) {
+    const rows = store.invites.filter((r) => r.inviter_id === inviterId);
+    const legacy = Invites.legacy()[inviterId] || 0;
+    const left = rows.filter((r) => r.left_at).length;
+    return { rows: clone(rows), legacy, total: rows.length + legacy, joined: rows.length - left, left };
+  },
+  leaderboard(limit = 10) {
+    const ids = new Set([...store.invites.map((r) => r.inviter_id).filter(Boolean), ...Object.keys(Invites.legacy())]);
+    return [...ids]
+      .map((id) => ({ inviter_id: id, ...Invites.stats(id) }))
+      .map(({ rows, ...x }) => x)
+      .sort((a, b) => b.joined + b.legacy - (a.joined + a.legacy) || b.total - a.total)
+      .slice(0, limit);
+  },
+};
+
 /* ───────────── backup / restore / storage check ───────────── */
 function exportData() {
   const out = structuredClone(store);
@@ -184,7 +243,8 @@ function importData(obj) {
   if (!obj || typeof obj !== "object" || !obj.kv || !Array.isArray(obj.orders)) throw new Error("this doesn’t look like a shop backup");
   const qr = obj._qr;
   delete obj._qr;
-  store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], seq: { orders: 0, vouches: 0 }, ...obj };
+  store = { kv: {}, counters: {}, templates: {}, orders: [], vouches: [], giveaways: [], invites: [], seq: { orders: 0, vouches: 0, giveaways: 0 }, ...obj };
+  store.seq = { orders: 0, vouches: 0, giveaways: 0, ...store.seq };
   if (qr?.b64 && store.kv.config?.payment) {
     const p = path.join(DATA_DIR, `payment-qr${qr.ext || ".png"}`);
     fs.writeFileSync(p, Buffer.from(qr.b64, "base64"));
@@ -200,4 +260,4 @@ function storageInfo() {
   return { dir: path.resolve(DATA_DIR), fromEnv: !!process.env.DATA_DIR, volumeAttached: !!process.env.RAILWAY_VOLUME_MOUNT_PATH, mounted, existed: EXISTED_AT_BOOT, orders: store.orders.length, vouches: store.vouches.length };
 }
 
-module.exports = { exportData, importData, storageInfo, DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders, Templates, Vouches };
+module.exports = { Giveaways, Invites, exportData, importData, storageInfo, DATA_DIR, getKV, setKV, delKV, getCfg, setCfg, Orders, Templates, Vouches };
