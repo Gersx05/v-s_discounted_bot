@@ -1,7 +1,7 @@
 "use strict";
 require("dotenv").config();
 const { Client, GatewayIntentBits, Events, REST, Routes, ActivityType } = require("discord.js");
-const { Orders, getCfg, storageInfo } = require("./db");
+const { Orders, getCfg, setCfg, storageInfo } = require("./db");
 const { startBackups } = require("./backup");
 const { errEmbed, EPH, logErr } = require("./util");
 const commands = require("./commands");
@@ -51,9 +51,10 @@ async function boot(withMembers) {
 
   client.once(Events.ClientReady, async (c) => {
     console.log(`♐ Logged in as ${c.user.tag}`);
-    console.log("✦ Build: 2026-12-10-i (home-server lock)");
+    console.log("✦ Build: 2026-12-11-l (manual vouch, vouch roles + gate)");
     for (const g of c.guilds.cache.values())
       if (!allowed(g.id)) { console.log(`⚠️ Leaving unauthorised server "${g.name}" (${g.id}) — this bot only works in GUILD_ID.`); await g.leave().catch(() => {}); }
+    setCfg((cf) => { if (cf.vouchGate.since == null) cf.vouchGate.since = Date.now(); }); // the vouch rule only covers orders finished from now on
     c.user.setActivity("V’s Discounted ♡", { type: ActivityType.Watching });
     try { await registerCommands(); } catch (e) { logErr("register", e); }
     const st = storageInfo();

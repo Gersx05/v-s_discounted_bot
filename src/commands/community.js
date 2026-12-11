@@ -23,7 +23,8 @@ const giveaway = {
         .addIntegerOption((o) => o.setName("id").setDescription("Giveaway number").setRequired(true).setMinValue(1)))
       .addSubcommand((s) => s.setName("reroll").setDescription("Pick new winner(s) from the people who joined")
         .addIntegerOption((o) => o.setName("id").setDescription("Giveaway number").setRequired(true).setMinValue(1))
-        .addIntegerOption((o) => o.setName("count").setDescription("How many new winners (default 1)").setMinValue(1).setMaxValue(20)))
+        .addUserOption((o) => o.setName("replace").setDescription("A winner who isn’t qualified — swap ONLY this person, keep the other winners"))
+        .addIntegerOption((o) => o.setName("count").setDescription("Add this many extra winners (default 1)").setMinValue(1).setMaxValue(20)))
       .addSubcommand((s) => s.setName("list").setDescription("Show the running giveaways"))
   ),
   async execute(i) {
@@ -48,7 +49,7 @@ const giveaway = {
     }
     if (sub === "reroll") {
       await i.deferReply({ flags: EPH });
-      const r = await G.reroll(i.client, i.options.getInteger("id"), i.options.getInteger("count") || 1);
+      const r = await G.reroll(i.client, i.options.getInteger("id"), i.options.getInteger("count") || 1, i.options.getUser("replace")?.id || null);
       return i.editReply({ embeds: [r.error ? U.errEmbed(r.error) : okEmbed(`Rerolled! New winner(s): ${r.winners.map((u) => `<@${u}>`).join(", ")}`)] });
     }
     const list = Giveaways.running();

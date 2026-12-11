@@ -78,6 +78,16 @@ const DEFAULT_TEXTS = {
 };
 
 const _MORE_TEXTS = {
+  vouchRequired: {
+    title: "⚠️・ You did not vouch this order!",
+    description:
+      "You haven’t vouched for your last order yet.\n\n**Your previous order**\n**Order:** {orderid} • {type}\n{fields}\n**Total:** {total}\n\nPlease vouch first to order again:\n✦ Press **Leave a Vouch** in {ticket}\n✦ or use `/vouch add`",
+  },
+  orderRefunded: {
+    title: "↩️・ ORDER CANCELLED",
+    description:
+      "Your order **{orderid}** ({type}) has been cancelled and refunded by {staff}.\n\n**Reason:** {reason}\n**Amount:** {total}\n{tipnote}\n\nWe’ll send your refund manually. If you have questions, message us here. ♡",
+  },
   tipPost: {
     title: "",
     description:
@@ -98,7 +108,7 @@ const _MORE_TEXTS = {
   },
   giveawayReroll: {
     title: "🔁・ REROLLED",
-    description: "New winner: {winnerlist}\nCongratulations, you won **{prize}**! 🎉\n\n[Jump to the giveaway]({link})",
+    description: "New winner: {winnerlist}\nReplacing: {replaced}\nCongratulations, you won **{prize}**! 🎉\n\n[Jump to the giveaway]({link})",
   },
   giveawayJoined: { title: "", description: "🎉 You’re in! Good luck winning **{prize}** ♡\n-# Press the button again to leave." },
   giveawayLeft: { title: "", description: "You left the giveaway for **{prize}**." },
@@ -150,11 +160,13 @@ const SAMPLE_BY_KEY = {
   payment: { ...SAMPLE, method: "GCash", accountname: "V. Discounted", accountnumber: "09123456789" },
   paymentSubmitted: { ...SAMPLE, submitted: "5 minutes ago" },
   closeDM: { ...SAMPLE, name: "Archie" },
+  vouchRequired: { ...SAMPLE, total: "₱350.00", count: "1" },
+  orderRefunded: { ...SAMPLE, staff: "@Staff", reason: "Changed my mind", total: "₱350.00", tipnote: "Your tip of ₱50.00 was removed too." },
   tipPost: { ...SAMPLE, username: "Archie", amount: "50", tip: "₱50.00" },
   giveaway: { ...SAMPLE, description: "Join and win!", prize: "1,000 Robux", host: "@Owner", winners: "2", entries: "37", started: "2 hours ago", ends: "in 22 hours", winnerlist: "@Archie, @Bea", link: "https://discord.com" },
   giveawayEnded: { ...SAMPLE, prize: "1,000 Robux", host: "@Owner", winnerlist: "@Archie, @Bea", entries: "37", startedat: "Dec 9, 10:00 AM", endedat: "Dec 10, 10:00 AM" },
   giveawayWinners: { ...SAMPLE, prize: "1,000 Robux", host: "@Owner", winnerlist: "@Archie, @Bea", entries: "37", link: "https://discord.com" },
-  giveawayReroll: { ...SAMPLE, prize: "1,000 Robux", winnerlist: "@Cara", link: "https://discord.com" },
+  giveawayReroll: { ...SAMPLE, prize: "1,000 Robux", winnerlist: "@Cara", replaced: "@Dan", link: "https://discord.com" },
   giveawayJoined: { ...SAMPLE, prize: "1,000 Robux" },
   giveawayLeft: { ...SAMPLE, prize: "1,000 Robux" },
   inviteStats: { ...SAMPLE, user: "@Archie", total: "12", joined: "9", left: "3", rank: "#2", joinedlist: "@Bea @Cara @Dan", leftlist: "**eli**, **fay**" },
@@ -169,13 +181,15 @@ const VARS_HINT = {
   ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}",
   payment: "{method} {accountname} {accountnumber} {total} {orderid} {robux} {customer} {type}",
   paymentSubmitted: "{orderid} {customer} {total} {paidamount} {tip} {robux} {submitted} {type}",
-  vouchPost: "{customer} {username} {roblox} {type} {amount} {robux} {paid} {total} {feedback} {n} {shop}",
+  vouchPost: "{customer} {username} {roblox} {type} {item} {purchased} {amount} {robux} {paid} {total} {feedback} {n} {shop}",
   closeDM: `${ORDER_VARS} {name} {ticket}`,
+  orderRefunded: `${ORDER_VARS} {reason} {tipnote}`,
+  vouchRequired: `${ORDER_VARS} {ticket} {count}`,
   tipPost: "{username} {customer} {amount} {tip} {total} {paid} {orderid} {type}",
   giveaway: "{prize} {description} {host} {hostname} {winners} {entries} {started} {startedat} {ends} {endsat} {id}",
   giveawayEnded: "{prize} {host} {winnerlist} {winners} {entries} {startedat} {endedat} {ends} {id}",
   giveawayWinners: "{winnerlist} {prize} {host} {winners} {entries} {link} {id}",
-  giveawayReroll: "{winnerlist} {prize} {host} {entries} {link} {id}",
+  giveawayReroll: "{winnerlist} {replaced} {prize} {host} {entries} {link} {id}",
   giveawayJoined: "{prize} {entries} {ends}",
   giveawayLeft: "{prize} {entries}",
   inviteStats: "{user} {total} {joined} {left} {rank} {joinedlist} {leftlist} {legacy}",
@@ -201,6 +215,7 @@ const DEFAULT_BUTTONS = {
   proof: { label: "Submit Payment Proof", emoji: "📸", style: "primary" },
   verify: { label: "Verify Payment", emoji: "✅", style: "success" },
   reject: { label: "Reject Payment", emoji: "❌", style: "danger" },
+  refund: { label: "Refund / Cancel", emoji: "↩️", style: "danger" },
   vouch: { label: "Leave a Vouch", emoji: "💙", style: "primary" },
   panel_orders: { label: "Orders", emoji: "🛒", style: "primary" },
   panel_reports: { label: "Reports", emoji: "📋", style: "secondary" },

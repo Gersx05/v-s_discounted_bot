@@ -104,18 +104,35 @@ async function end(client, id) {
   }
 }
 
-async function reroll(client, id, count = 1) {
+/**
+ * Pick new winner(s) from the people who joined.
+ * - replace = a winner who isn’t qualified: only THAT person is swapped out, the other winners stay.
+ * - otherwise: `count` extra winners are added.
+ * Nobody who already won (or was replaced) can be picked again.
+ */
+async function reroll(client, id, count = 1, replace = null) {
   let g = Giveaways.byId(id);
   if (!g || g.status !== "ended") return { error: "That giveaway hasn’t ended yet (or doesn’t exist)." };
-  const pool = g.entries.filter((u) => !g.winner_ids.includes(u));
+  let keep = [...g.winner_ids];
+  const removed = [...(g.removed_ids || [])];
+  if (replace) {
+    if (!keep.includes(replace)) return { error: `<@${replace}> isn’t one of the current winners.` };
+    keep = keep.filter((u) => u !== replace);
+    removed.push(replace);
+    count = 1;
+  }
+  const everWon = new Set([...g.winner_ids, ...removed]);
+  const pool = g.entries.filter((u) => !everWon.has(u));
   if (!pool.length) return { error: "Nobody else joined, so there’s no one left to pick." };
   const fresh = pick(pool, count);
-  g = Giveaways.update(id, { winner_ids: [...g.winner_ids, ...fresh] });
+  g = Giveaways.update(id, { winner_ids: [...keep, ...fresh], removed_ids: removed });
+  const msg = await fetchMsg(client, g);
+  if (msg) await msg.edit({ embeds: [endedEmbed(g)], components: [joinRow(g, true)] }).catch((e) => logErr("giveaway update", e)); // card shows the current winners
   const ch = await client.channels.fetch(g.channel_id).catch(() => null);
   if (!ch) return { error: "I can’t find the giveaway channel anymore." };
   await ch.send({
     content: fresh.map((u) => `<@${u}>`).join(" "),
-    embeds: [textEmbed("giveawayReroll", vars(g, fresh), { accent: true })],
+    embeds: [textEmbed("giveawayReroll", { ...vars(g, fresh), replaced: replace ? `<@${replace}>` : null }, { accent: true })],
     allowedMentions: { users: fresh },
   });
   return { winners: fresh };

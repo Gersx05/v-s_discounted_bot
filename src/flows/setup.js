@@ -16,6 +16,8 @@ const ITEMS = [
   { id: "vouch", label: "Vouch channel", path: ["channels", "vouch"], kind: "text", emoji: "💙" },
   { id: "tips", label: "Tips channel", path: ["channels", "tips"], kind: "text", emoji: "💸", optional: true },
   { id: "invitelog", label: "Invite log channel (optional)", path: ["channels", "inviteLog"], kind: "text", emoji: "📨", optional: true },
+  { id: "vouchedrole", label: "Vouched role (e.g. buyiesss)", path: ["roles", "vouched"], kind: "role", emoji: "💙", optional: true },
+  { id: "novouchrole", label: "No-vouch role", path: ["roles", "novouch"], kind: "role", emoji: "⚠️", optional: true },
   { id: "staff", label: "Staff roles", path: ["roles", "staff"], kind: "roles", emoji: "🛡️" },
   { id: "admin", label: "Admin roles", path: ["roles", "admin"], kind: "roles", emoji: "👑" },
 ];
@@ -26,7 +28,7 @@ function home() {
   const lines = ITEMS.map((it) => {
     const v = getPath(cfg, it.path);
     const set = Array.isArray(v) ? v.length : !!v;
-    const shown = Array.isArray(v) ? v.map((r) => `<@&${r}>`).join(" ") : it.kind === "roles" ? "" : `<#${v}>`;
+    const shown = Array.isArray(v) ? v.map((r) => `<@&${r}>`).join(" ") : it.kind === "roles" ? "" : it.kind === "role" ? `<@&${v}>` : `<#${v}>`;
     return `${set ? "✅" : it.optional ? "➖" : "❌"} **${it.label}** — ${set ? shown : "*not set*"}`;
   });
   const p = cfg.payment;
@@ -46,8 +48,8 @@ function home() {
 
 function picker(it) {
   let menu;
-  if (it.kind === "roles")
-    menu = new RoleSelectMenuBuilder().setCustomId(`setup:set:${it.id}`).setPlaceholder(`Select ${it.label.toLowerCase()}`).setMinValues(1).setMaxValues(10);
+  if (it.kind === "roles" || it.kind === "role")
+    menu = new RoleSelectMenuBuilder().setCustomId(`setup:set:${it.id}`).setPlaceholder(`Select ${it.label.toLowerCase()}`).setMinValues(1).setMaxValues(it.kind === "role" ? 1 : 10);
   else
     menu = new ChannelSelectMenuBuilder()
       .setCustomId(`setup:set:${it.id}`)

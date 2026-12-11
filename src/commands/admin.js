@@ -37,7 +37,7 @@ const settings = {
     .addSubcommand((s) =>
       s.setName("naming").setDescription("Ticket name format per status")
         .addStringOption((o) => o.setName("status").setDescription("Which status").setRequired(true).addChoices(
-          { name: "Opened", value: "opened" }, { name: "Claimed / Processing", value: "claimed" }, { name: "Paid", value: "paid" }, { name: "Done", value: "done" }, { name: "Report", value: "report" }))
+          { name: "Opened", value: "opened" }, { name: "Claimed / Processing", value: "claimed" }, { name: "Paid", value: "paid" }, { name: "Done", value: "done" }, { name: "Report", value: "report" }, { name: "Refunded / Cancelled", value: "refunded" }))
         .addStringOption((o) => o.setName("format").setDescription("Use {user} and {num}, e.g. order-{user}-{num}").setRequired(true))
     )
     .addSubcommand((s) =>
@@ -75,6 +75,11 @@ const settings = {
     .addSubcommand((s) =>
       s.setName("style").setDescription("🪄 Message layout: classic embeds or modern container cards")
         .addStringOption((o) => o.setName("mode").setDescription("Layout").setRequired(true).addChoices({ name: "Classic embeds", value: "embed" }, { name: "Container cards (banner, text, divider, buttons)", value: "container" }))
+    )
+    .addSubcommand((s) =>
+      s.setName("vouchgate").setDescription("🔒 Buyers must vouch their last order before ordering again (and get the vouch roles)")
+        .addBooleanOption((o) => o.setName("enabled").setDescription("Turn the vouch requirement on or off").setRequired(true))
+        .addBooleanOption((o) => o.setName("include_old").setDescription("Also require vouches for orders completed before today"))
     )
     .addSubcommand((s) =>
       s.setName("dm").setDescription("📩 Turn the “order delivered” DM (sent when a completed ticket is closed) on or off")
@@ -191,6 +196,17 @@ const settings = {
       return success(i, mode === "container"
         ? "Container cards are **on** for new messages.\n-# Tickets already open keep their old look, so switch between orders, not during them."
         : "Classic embeds are **on** for new messages.");
+    }
+    if (sub === "vouchgate") {
+      const on = i.options.getBoolean("enabled"), old = i.options.getBoolean("include_old");
+      setCfg((c) => {
+        c.vouchGate.enabled = on;
+        if (old) c.vouchGate.since = 0;
+        else if (on && c.vouchGate.since == null) c.vouchGate.since = Date.now();
+      });
+      return success(i, on
+        ? `Buyers must vouch their last order before ordering again${old ? " — **including older orders**" : " (only orders finished from now on)"}.\n-# Pick the “Vouched” and “No-vouch” roles in \`/setup\`. Edit the message with \`/settings edit key:vouchRequired\`.`
+        : "The vouch requirement is **off**.");
     }
     if (sub === "dm") {
       const on = i.options.getBoolean("enabled");
@@ -336,7 +352,7 @@ const vouch = {
         .addIntegerOption((o) => o.setName("starting_count").setDescription("Add past vouches to the counter (optional)").setMinValue(0))
     )
     .addSubcommand((s) =>
-      s.setName("add").setDescription("💙 Add a vouch — buyers: no ticket needed. Admins can also add manual ones")
+      s.setName("add").setDescription("💙 Add a vouch — from your order, or type the details yourself (no ticket needed)")
         .addStringOption((o) => o.setName("feedback").setDescription("Your feedback").setRequired(true).setMinLength(5).setMaxLength(500))
         .addAttachmentOption((o) => o.setName("proof").setDescription("Screenshot of the successful transaction").setRequired(true))
         .addAttachmentOption((o) => o.setName("proof2").setDescription("Extra photo (optional)"))
@@ -345,10 +361,14 @@ const vouch = {
         .addAttachmentOption((o) => o.setName("proof5").setDescription("Extra photo (optional)"))
         .addAttachmentOption((o) => o.setName("proof6").setDescription("Extra photo (optional)"))
         .addIntegerOption((o) => o.setName("order").setDescription("Buyers: which completed order (default: your latest)").setAutocomplete(true))
-        .addUserOption((o) => o.setName("user").setDescription("Admin only: customer for a manual vouch"))
-        .addStringOption((o) => o.setName("item").setDescription("Admin only: item purchased, e.g. RBX Plus"))
-        .addIntegerOption((o) => o.setName("robux").setDescription("Admin only: Robux amount").setMinValue(1))
-        .addNumberOption((o) => o.setName("amount").setDescription("Admin only: amount paid in PHP").setMinValue(1))
+        .addStringOption((o) => o.setName("item").setDescription("Type it yourself: what you bought, exactly as it should show (e.g. RBX Plus, payout)").setMaxLength(100))
+        .addStringOption((o) => o.setName("purchased").setDescription("Type it yourself: how much, exactly as it should show (e.g. 600 robux)").setMaxLength(100))
+        .addNumberOption((o) => o.setName("paid").setDescription("Optional: amount you paid in PHP").setMinValue(1))
+        .addUserOption((o) => o.setName("user").setDescription("Admin only: post this vouch for another member"))
+    )
+    .addSubcommand((s) =>
+      s.setName("manual").setDescription("Allow or block buyers from typing their own vouch details (admin)")
+        .addBooleanOption((o) => o.setName("enabled").setDescription("Let buyers post manual vouches").setRequired(true))
     )
     .addSubcommand((s) =>
       s.setName("reactions").setDescription("😍 Choose the emojis the bot adds to every vouch (admin)")
@@ -366,6 +386,11 @@ const vouch = {
     if (sub === "count")
       return i.reply({ embeds: [themed({ accent: true }).setTitle("💙・ Total Vouches").setDescription(`**${V.vouchCount().toLocaleString()}** Archies have vouched for us so far! ♡`)] });
     if (!isAdmin(i.member)) return deny(i, "Only **admins** can use this.");
+    if (sub === "manual") {
+      const on = i.options.getBoolean("enabled");
+      setCfg((c) => { c.manualVouch = { enabled: on }; });
+      return success(i, on ? "Buyers can now post manual vouches with `/vouch add item: purchased:`." : "Manual vouches are **off** for buyers (admins can still add them).");
+    }
     if (sub === "react-old") return V.reactOld(i);
     if (sub === "reactions") {
       const raw = i.options.getString("emojis");
@@ -402,7 +427,7 @@ const stats = {
     const off = 8 * 3600e3; // Philippine time
     const start = Math.floor((Date.now() + off) / 86400e3) * 86400e3 - off;
     const todayO = doneO.filter((o) => o.done_at >= start);
-    const active = orders.filter((o) => !o.closed && o.status !== "done");
+    const active = orders.filter((o) => !o.closed && o.status !== "done" && o.status !== "refunded");
     const awaiting = active.filter((o) => o.status === "payment_submitted").length;
     const reports = everything.filter((o) => o.kind === "report" && !o.closed).length;
     const spend = {};

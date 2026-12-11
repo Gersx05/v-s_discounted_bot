@@ -85,6 +85,17 @@ const done = {
   },
 };
 
+const refund = {
+  data: cmd("refund", "↩️ Cancel / refund this order (also deletes its tip post)").addStringOption((o) => o.setName("reason").setDescription("Reason shown to the buyer").setMaxLength(300)),
+  async execute(i) {
+    const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: ["open", "processing", "awaiting_payment", "payment_submitted", "paid", "done"], msg: "This order is already cancelled." });
+    if (!o) return;
+    await i.deferReply({ flags: EPH });
+    const r = await C.refundOrder(i.guild, i.channel, o, i.user, i.options.getString("reason"));
+    await i.editReply({ embeds: [okEmbed(`Order #${pad(o.number)} cancelled.${C.refundNote(r)}`)] });
+  },
+};
+
 const close = {
   data: cmd("close", "🔒 Close this ticket (saves a transcript)"),
   async execute(i) {
@@ -187,4 +198,4 @@ const order = {
   },
 };
 
-module.exports = [claim, unclaim, price, paid, done, close, reopen, rename, add, remove, transcript, order];
+module.exports = [claim, unclaim, price, paid, done, refund, close, reopen, rename, add, remove, transcript, order];

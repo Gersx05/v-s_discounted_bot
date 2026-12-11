@@ -34,10 +34,16 @@ async function postVouch(guild, u) {
         customer: `<@${u.user.id}>`,
         username: u.user.globalName || u.user.username, // Discord name of the buyer
         roblox: u.roblox ?? null, // Roblox username(s) from the order (hidden line if none)
-        type: u.item, item: u.item, // what was bought, e.g. "RBX Plus"
-        amount: u.robux != null ? Number(u.robux).toLocaleString("en-US") : null, // 500
-        robux: rbx(u.robux), // 500 RBX
-        paid: php(u.price), total: php(u.price),
+        type: u.item, item: u.item, // what was bought, e.g. "RBX Plus" — or exactly what the buyer typed
+        // {purchased} / {robux} = "500 RBX" from an order, or EXACTLY what the buyer typed in a manual vouch
+        purchased: u.purchased ?? rbx(u.robux),
+        robux: u.purchased ?? rbx(u.robux),
+        // {amount} = just the number ("600" from "600 robux"), so templates with "{amount} RBX" still look right
+        amount:
+          u.purchased != null
+            ? /^\s*[\d,]+(?:\.\d+)?\s*(?:rbx|robux|r\$)?\s*$/i.test(u.purchased) ? u.purchased.replace(/[^\d.,]/g, "") : u.purchased
+            : u.robux != null ? Number(u.robux).toLocaleString("en-US") : null,
+        paid: u.price != null ? php(u.price) : null, total: u.price != null ? php(u.price) : null, // line hidden when no price
       },
       { accent: true, thumb: false }
     );
@@ -116,38 +122,53 @@ async function finishVouch(i, o, feedback, atts) {
   const files = await downloadAll(atts);
   const posted = await postVouch(i.guild, { user: i.user, orderId: o.id, item: C.itemLabel(o), roblox: C.orderVars(o).username, robux: o.robux, price: o.price, feedback, files });
   Orders.update(o.id, { vouched: 1 });
+  await C.syncVouchRoles(i.guild, o.user_id); // "buyiesss" role, drop "no vouch"
   return posted;
 }
 const confirmPayload = (posted) => ({ embeds: [U.textEmbed("vouchConfirm", {}, { accent: true })], components: [row(linkBtn("View My Vouch", posted.url, "💙"))] });
 
 /* ═════════════ /vouch add ═════════════ */
+const lastManual = new Map();
+
 async function addVouch(i) {
   const proofs = ["proof", "proof2", "proof3", "proof4", "proof5", "proof6"].map((k) => i.options.getAttachment(k)).filter(Boolean);
   if (!proofs.every(isImg)) return deny(i, "Every proof must be an **image** (screenshot).");
   if (!getCfg().channels.vouch) return deny(i, "The vouch channel isn’t configured yet. Please ping staff.");
   const feedback = i.options.getString("feedback").trim();
-  const target = i.options.getUser("user"), item = i.options.getString("item");
-  const robux = i.options.getInteger("robux"), amount = i.options.getNumber("amount");
+  const target = i.options.getUser("user");
+  const item = i.options.getString("item")?.trim();
+  const purchased = i.options.getString("purchased")?.trim();
+  const paid = i.options.getNumber("paid");
 
-  /* ── admin: manual vouch ── */
-  if (target || item || robux != null || amount != null) {
-    if (!isAdmin(i.member)) return deny(i, "Only **admins** can add manual vouches. Buyers: just use `/vouch add` with `feedback` and `proof` — I’ll fill in the order details for you.");
-    if (!(target && item && robux != null && amount != null)) return deny(i, "A manual vouch needs all of: `user`, `item`, `robux` and `amount`.");
+  /* ── manual vouch: shows EXACTLY what was typed (for buyers who forgot, or admins posting for someone) ── */
+  if (item || purchased || target || paid != null) {
+    const admin = isAdmin(i.member);
+    if (target && !admin) return deny(i, "Only **admins** can post a vouch for someone else.");
+    if (!item || !purchased) return deny(i, "For a manual vouch, fill in both `item` (e.g. RBX Plus, payout) and `purchased` (e.g. 600 robux).");
+    if (!admin && getCfg().manualVouch?.enabled === false) return deny(i, "Manual vouches are turned off. Please use the **Leave a Vouch** button in your ticket.");
+    if (!admin) {
+      const wait = 60_000 - (Date.now() - (lastManual.get(i.user.id) || 0));
+      if (wait > 0) return deny(i, `Please wait ${Math.ceil(wait / 1000)}s before posting another vouch.`);
+      lastManual.set(i.user.id, Date.now());
+    }
+    const user = target || i.user;
     await i.deferReply({ flags: EPH });
     try {
       const files = await downloadAll(proofs);
-      const posted = await postVouch(i.guild, { user: target, orderId: -Math.floor(Date.now() + Math.random() * 1000), item, robux, price: amount, feedback, files });
-      return i.editReply({ embeds: [okEmbed(`Vouch added → ${posted.url}`)] });
+      const posted = await postVouch(i.guild, { user, orderId: -Math.floor(Date.now() + Math.random() * 1000), item, purchased, robux: null, price: paid ?? null, feedback, files });
+      C.consumeOldestUnvouched(user.id); // covers their oldest unvouched order, if they had one
+      await C.syncVouchRoles(i.guild, user.id);
+      return i.editReply(admin && target ? { embeds: [okEmbed(`Vouch added → ${posted.url}`)] } : confirmPayload(posted));
     } catch (err) {
       logErr("vouch add (manual)", err);
-      return i.editReply({ embeds: [errEmbed("I couldn’t post that vouch. Check the vouch channel and my permissions.")] });
+      return i.editReply({ embeds: [errEmbed("I couldn’t post that vouch. Please try again or ping staff.")] });
     }
   }
 
-  /* ── buyer: own completed order ── */
+  /* ── from the buyer’s own completed order (details filled in automatically) ── */
   const no = i.options.getInteger("order");
   const o = no ? Orders.byNumber("order", no) : vouchable(i.user.id).pop();
-  if (!o || o.user_id !== i.user.id) return deny(i, "I couldn’t find a completed order of yours to vouch for.");
+  if (!o || o.user_id !== i.user.id) return deny(i, "I couldn’t find a completed order of yours to vouch for.\n-# Forgot your ticket? Add `item` (e.g. RBX Plus) and `purchased` (e.g. 600 robux) to post a vouch by hand.");
   if (o.status !== "done") return deny(i, "You can vouch once your order is marked **completed** by staff.");
   if (o.vouched || Vouches.has(o.id)) return deny(i, "You’ve already vouched for that order. Thank you! ♡");
   if (busy.has(o.id)) return deny(i, "Your vouch is already being posted.");

@@ -13,6 +13,8 @@ const H = {};
 
 /* ═════════════ PANEL → ORDER TYPE → TICKET ═════════════ */
 H["panel:orders"] = async (i) => {
+  const blocked = await C.vouchRequiredPayload(i.guild, i.user.id); // "You did not vouch this order!"
+  if (blocked) return i.reply({ ...blocked, flags: EPH });
   const types = getCfg().orderTypes.slice(0, 5);
   await i.reply(
     U.pack([textEmbed("orderSelect", { user: `<@${i.user.id}>` })], [row(...types.map((t) => U.ubtn("ordertype", `otype:${t.id}`, false, { label: t.label, emoji: t.emoji || "🛒" })))], { ephemeral: true })
@@ -63,6 +65,10 @@ function reportCard(o) {
 async function openTicket(i, kind, type) {
   const cfg = getCfg();
   if (!cfg.categories.opened) return notify(i, errEmbed("The shop isn’t fully set up yet. Please ask an admin to run `/setup`."));
+  if (kind === "order") {
+    const blocked = await C.vouchRequiredPayload(i.guild, i.user.id);
+    if (blocked) return i.followUp({ ...blocked, flags: EPH });
+  }
   let res;
   try {
     res = await withLock(() => createTicket(i, kind, type, cfg));
@@ -135,6 +141,23 @@ H["order:add"] = async (i) => {
   if (n < 1) return deny(i, "Please fill out your first order form first.");
   if (n >= C.MAX_ENTRIES) return deny(i, `You can add up to **${C.MAX_ENTRIES}** orders in one ticket.`);
   await i.showModal(orderFormModal(o, n));
+};
+
+const REFUNDABLE = ["open", "processing", "awaiting_payment", "payment_submitted", "paid", "done"];
+
+H["order:refund"] = async (i) => {
+  const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: REFUNDABLE, msg: "This order is already cancelled." });
+  if (!o) return;
+  await i.showModal(modal("order:mrefund", `Refund / Cancel #${pad(o.number)}`, [{ id: "reason", label: "Reason (shown to the buyer)", long: true, required: false, max: 300 }]));
+};
+
+H["order:mrefund"] = async (i) => {
+  const o = await C.need(i, { staff: true, kind: "order", notClosed: true, statuses: REFUNDABLE, msg: "This order is already cancelled." });
+  if (!o) return;
+  const reason = i.fields.getTextInputValue("reason").trim();
+  await i.deferUpdate();
+  const r = await C.refundOrder(i.guild, i.channel, o, i.user, reason);
+  await i.followUp({ embeds: [okEmbed(`Order #${pad(o.number)} cancelled.${C.refundNote(r)}`)], flags: EPH });
 };
 
 H["order:remove"] = async (i) => {

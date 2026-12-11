@@ -41,7 +41,7 @@ const delKV = (k) => { delete store.kv[k]; save(); };
 const DEFAULTS = {
   categories: { opened: null, claimed: null, paid: null, done: null, reports: null },
   channels: { logs: null, vouch: null, tips: null, inviteLog: null },
-  roles: { staff: [], admin: [] },
+  roles: { staff: [], admin: [], vouched: null, novouch: null },
   payment: { method: "GCash", name: null, number: null, qr: null },
   naming: {
     opened: "order-{user}-{num}",
@@ -49,6 +49,7 @@ const DEFAULTS = {
     paid: "paid-{user}-{num}",
     done: "done-{user}-{num}",
     report: "report-{user}-{num}",
+    refunded: "refunded-{user}-{num}",
   },
   theme: {
     color: "#0B1739",
@@ -64,6 +65,8 @@ const DEFAULTS = {
   },
   orderTypes: DEFAULT_ORDER_TYPES,
   vouchOffset: 0,
+  vouchGate: { enabled: true, since: null },
+  manualVouch: { enabled: true },
   vouchReactions: DEFAULT_VOUCH_REACTIONS,
   closeDM: { enabled: true },
   texts: {},
@@ -103,7 +106,7 @@ const Orders = {
   byId: (id) => clone(store.orders.find((o) => o.id === id)),
   byNumber: (kind, n) => clone(store.orders.find((o) => o.kind === kind && o.number === n)),
   active: (userId, kind) =>
-    clone([...store.orders].reverse().find((o) => o.user_id === userId && o.kind === kind && !o.closed && o.status !== "done")),
+    clone([...store.orders].reverse().find((o) => o.user_id === userId && o.kind === kind && !o.closed && o.status !== "done" && o.status !== "refunded")),
   peek: (kind) => peek(kind),
   all: () => clone(store.orders),
   create(o) {
@@ -159,6 +162,7 @@ const Templates = {
 /* ───────────── vouches ───────────── */
 const Vouches = {
   count: () => store.vouches.length,
+  byUser: (userId) => store.vouches.filter((v) => v.user_id === userId),
   has: (orderId) => store.vouches.some((v) => v.order_id === orderId),
   add(v) {
     if (Vouches.has(v.order_id)) throw new Error("duplicate vouch");

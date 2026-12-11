@@ -1,6 +1,6 @@
 "use strict";
 const { PermissionFlagsBits: P, AttachmentBuilder, ButtonStyle } = require("discord.js");
-const { getCfg, Orders } = require("./db");
+const { getCfg, Orders, Vouches } = require("./db");
 const U = require("./util");
 const { pad, php, rbx, sanitize, parseInt0, isStaff, themed, textEmbed, errEmbed, okEmbed, deny, btn, row, logErr } = U;
 
@@ -12,8 +12,9 @@ const STATUS_TEXT = {
   payment_submitted: "Payment submitted — awaiting verification",
   paid: "Paid ✓ — preparing your order",
   done: "Completed ✓",
+  refunded: "Cancelled / Refunded",
 };
-const GROUP = { open: "opened", processing: "claimed", awaiting_payment: "claimed", payment_submitted: "claimed", paid: "paid", done: "done" };
+const GROUP = { open: "opened", processing: "claimed", awaiting_payment: "claimed", payment_submitted: "claimed", paid: "paid", done: "done", refunded: "refunded" };
 
 const isRobux = (l) => /robux/i.test(l);
 const shortLabel = (l) => l.replace(/^roblox\s+/i, "");
@@ -112,6 +113,9 @@ function detailsRows(o) {
   const editable = ["open", "processing", "awaiting_payment"].includes(o.status) && !o.closed;
   const count = entriesOf(o).length;
   const canChange = ["open", "processing"].includes(o.status) && !o.closed;
+  // after the price is confirmed the add/remove buttons are no longer needed → staff get Refund / Cancel instead
+  if (!canChange)
+    return [row(claim, U.ubtn("editdetails", "order:form", !editable), U.ubtn("refund", "order:refund", o.status === "refunded" || !!o.closed), U.ubtn("close", "ticket:close", !!o.closed))];
   return [
     row(
       claim,
@@ -152,7 +156,7 @@ async function syncTicket(guild, o) {
   const cfg = getCfg();
   const ch = await getChannel(guild, o);
   if (!ch) return null;
-  const catId = o.kind === "report" ? cfg.categories.reports || cfg.categories.opened : cfg.categories[GROUP[o.status]];
+  const catId = o.kind === "report" ? cfg.categories.reports || cfg.categories.opened : cfg.categories[GROUP[o.status]] || (o.status === "refunded" ? cfg.categories.done : null);
   if (catId && ch.parentId !== catId) {
     const cat = await guild.channels.fetch(catId).catch(() => null);
     if (cat) await ch.setParent(cat, { lockPermissions: false }).catch((e) => logErr("move (category full?)", e));
@@ -253,11 +257,10 @@ async function postTip(guild, o, tip) {
       { ...orderVars(o), username: user ? user.globalName || user.username : "Someone", customer: `<@${o.user_id}>`, amount: fmtNum(tip), tip: php(tip), paid: php(o.paid_amount), total: php(o.price) },
       { accent: true, thumb: false }
     );
-    await ch.send({ embeds: [e] });
-    return true;
+    return await ch.send({ embeds: [e] });
   } catch (e) {
     logErr("tip", e);
-    return false;
+    return null;
   }
 }
 
@@ -266,7 +269,8 @@ async function markPaid(guild, ch, o, staffId, how = "Verified") {
   const tip = o.paid_amount && o.price && o.paid_amount > o.price ? Math.round((o.paid_amount - o.price) * 100) / 100 : 0;
   if (tip > 0) {
     o = Orders.update(o.id, { tip });
-    await postTip(guild, o, tip);
+    const tm = await postTip(guild, o, tip);
+    if (tm) o = Orders.update(o.id, { tip_msg_id: tm.id, tip_channel_id: tm.channelId });
   }
   await settlePaymentMsg(ch, o, `✅ ${how} by <@${staffId}>`);
   await syncTicket(guild, o);
@@ -279,6 +283,7 @@ async function completeOrder(guild, ch, o, staff) {
   await syncTicket(guild, o);
   await refreshMessages(guild, o);
   await ch.send(U.pack([textEmbed("orderCompleted", {}, { accent: true, banner: true })], [row(U.ubtn("vouch", "vouch:start"))], { content: `<@${o.user_id}>` }));
+  await syncVouchRoles(guild, o.user_id); // → "no vouch" role until they vouch
   await logSend(guild, {
     embeds: [
       themed({ accent: true, thumb: false })
@@ -368,6 +373,83 @@ async function sendCloseDM(guild, ch, o) {
 }
 const closeNote = (r) => (r?.dm === true ? "\n-# The buyer was sent a DM ✓" : r?.dm === false ? "\n-# I couldn’t DM the buyer — their DMs may be closed." : "");
 
+/* ═════════ vouch gate: finished orders that were never vouched ═════════ */
+/** Completed orders (finished after the gate started) the buyer hasn’t vouched yet, oldest first. */
+function unvouchedOrders(userId) {
+  const g = getCfg().vouchGate || {};
+  if (g.enabled === false) return [];
+  return Orders.all()
+    .filter((o) => o.user_id === userId && o.kind === "order" && o.status === "done" && !o.vouched && (o.done_at || 0) >= (g.since || 0))
+    .sort((a, b) => a.done_at - b.done_at);
+}
+/** A manual vouch covers the buyer’s oldest unvouched order. */
+function consumeOldestUnvouched(userId) {
+  const o = unvouchedOrders(userId)[0];
+  if (o) Orders.update(o.id, { vouched: 1, vouch_manual: 1 });
+  return o || null;
+}
+/** "No vouch" role while an order is unvouched; "Vouched" role once they have vouched. */
+async function syncVouchRoles(guild, userId) {
+  try {
+    const { vouched, novouch } = getCfg().roles;
+    if (!vouched && !novouch) return;
+    const member = await guild.members.fetch(userId).catch(() => null);
+    if (!member) return;
+    const set = async (id, on) => {
+      if (!id || !guild.roles.cache.has(id)) return;
+      const has = member.roles.cache.has(id);
+      if (on && !has) await member.roles.add(id, "vouch status").catch((e) => logErr("role add (is my role above it?)", e));
+      if (!on && has) await member.roles.remove(id, "vouch status").catch((e) => logErr("role remove", e));
+    };
+    await set(novouch, unvouchedOrders(userId).length > 0);
+    await set(vouched, Vouches.byUser(userId).length > 0);
+  } catch (e) {
+    logErr("vouch roles", e);
+  }
+}
+/** The "you did not vouch this order!" message (null when the buyer is clear to order). */
+async function vouchRequiredPayload(guild, userId) {
+  const list = unvouchedOrders(userId);
+  if (!list.length) return null;
+  const o = list[0];
+  const ch = await guild.channels.fetch(o.channel_id).catch(() => null);
+  const e = textEmbed("vouchRequired", { ...orderVars(o), ticket: ch ? `<#${ch.id}>` : "`/vouch add`", count: String(list.length) }, { accent: true });
+  return { embeds: [e], components: ch ? [row(U.linkBtn("Go to my ticket", ch.url, "🎫"))] : [] };
+}
+
+/** Cancel / refund an order. A tip that was announced in the tips channel is deleted. (Sending the money back is manual.) */
+async function refundOrder(guild, ch, o, staff, reason) {
+  const hadPayment = o.status === "payment_submitted";
+  let tipRemoved = null; // null = no tip post, true = deleted, false = couldn't delete
+  if (o.tip_msg_id && o.tip_channel_id) {
+    const tch = await guild.channels.fetch(o.tip_channel_id).catch(() => null);
+    const m = tch ? await tch.messages.fetch(o.tip_msg_id).catch(() => null) : null;
+    if (m) tipRemoved = await m.delete().then(() => true).catch(() => false);
+  }
+  const oldTip = o.tip || 0;
+  o = Orders.update(o.id, { status: "refunded", refunded_by: staff.id, refunded_at: Date.now(), refund_reason: reason || null, tip: 0, tip_refunded: oldTip, tip_msg_id: null });
+  if (hadPayment) await settlePaymentMsg(ch, o, `↩️ Cancelled by <@${staff.id}>`);
+  await syncVouchRoles(guild, o.user_id);
+  await syncTicket(guild, o);
+  await refreshMessages(guild, o);
+  await ch.send({
+    content: `<@${o.user_id}>`,
+    embeds: [
+      textEmbed("orderRefunded", { ...orderVars(o), staff: `<@${staff.id}>`, reason: reason || null, tipnote: oldTip > 0 ? `Your tip of ${php(oldTip)} was removed too.` : null }, { accent: true }),
+    ],
+  });
+  await logSend(guild, {
+    embeds: [
+      themed({ thumb: false })
+        .setTitle("↩️ Order cancelled / refunded")
+        .setDescription(`**Order:** #${pad(o.number)} • ${o.type_label}\n**Customer:** <@${o.user_id}>\n**Amount:** ${php(o.price)}${oldTip ? ` (+ ${php(oldTip)} tip)` : ""}\n**By:** <@${staff.id}>${reason ? `\n**Reason:** ${reason}` : ""}`),
+    ],
+  });
+  return { order: o, tipRemoved, oldTip };
+}
+const refundNote = (r) =>
+  `${r.oldTip > 0 ? (r.tipRemoved === true ? "\n-# The tip post was deleted ✓" : r.tipRemoved === false ? "\n-# I couldn’t delete the tip post — please delete it by hand." : "\n-# No tip post was found to delete.") : ""}\n-# Remember to send the refund manually.`;
+
 async function closeTicket(guild, ch, o, by) {
   await logTranscript(guild, ch, o, by);
   o = Orders.update(o.id, { closed: 1 });
@@ -389,7 +471,7 @@ async function reopenTicket(guild, ch, o) {
 }
 
 module.exports = {
-  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, postTip, fmtNum, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, unvouchedOrders, consumeOldestUnvouched, syncVouchRoles, vouchRequiredPayload, refundOrder, refundNote, postTip, fmtNum, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
   getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
   claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
 };
