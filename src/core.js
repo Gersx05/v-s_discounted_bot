@@ -36,6 +36,25 @@ const fieldBlock = (o) => {
     ? fieldLines(ents[0] || []).join("\n")
     : ents.map((e, n) => `**Order ${n + 1}**\n${fieldLines(e).join("\n")}`).join("\n\n");
 };
+/** What a non-Robux order bought, e.g. "Deko items ×2" (null for Robux orders — those use "500 RBX"). */
+function purchasedText(o) {
+  const ents = entriesOf(o);
+  if (totalRobux(ents) > 0) return null;
+  const parts = ents
+    .map((e) => {
+      const item = e.find((x) => /item/i.test(x.label))?.value;
+      const qty = e.find((x) => /quantity|qty|amount/i.test(x.label) && !isRobux(x.label))?.value;
+      return [item, qty && `×${qty}`].filter(Boolean).join(" ");
+    })
+    .filter(Boolean);
+  return parts.length ? parts.join(", ") : null;
+}
+/** The item name shown on a vouch: the type ("RBX Plus") for Robux orders, the typed item for Others. */
+const vouchItem = (o) => {
+  const ents = entriesOf(o);
+  if (totalRobux(ents) > 0 || ents.length !== 1) return itemLabel(o);
+  return ents[0].find((x) => /item/i.test(x.label))?.value || itemLabel(o);
+};
 const itemLabel = (o) => (entriesOf(o).length > 1 ? `${o.type_label} ×${entriesOf(o).length}` : o.type_label);
 
 function nameFor(o, cfg = getCfg()) {
@@ -78,6 +97,7 @@ function orderVars(o) {
   const staff = o.claimed_by ? `<@${o.claimed_by}>` : null;
   const vars = {
     customer: `<@${o.user_id}>`, orderid: `#${pad(o.number)}`, type: o.type_label, status: statusLine(o), count: String(ents.length),
+    quantity: joined(/quantity|qty|amount/i, /robux/i),
     username: joined(/user\s*name/i, /display/i), displayname: joined(/display/i), game: joined(/game/i), item: joined(/item/i),
     amount: hasAmt ? total.toLocaleString("en-US") : null, robux: hasAmt ? rbx(total) : null,
     total: o.price != null ? php(o.price) : null, staff, claimedby: staff, fields: fieldBlock(o),
@@ -471,7 +491,7 @@ async function reopenTicket(guild, ch, o) {
 }
 
 module.exports = {
-  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, unvouchedOrders, consumeOldestUnvouched, syncVouchRoles, vouchRequiredPayload, refundOrder, refundNote, postTip, fmtNum, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, purchasedText, vouchItem, unvouchedOrders, consumeOldestUnvouched, syncVouchRoles, vouchRequiredPayload, refundOrder, refundNote, postTip, fmtNum, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
   getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
   claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
 };

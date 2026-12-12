@@ -65,6 +65,7 @@ const DEFAULTS = {
   },
   orderTypes: DEFAULT_ORDER_TYPES,
   vouchOffset: 0,
+  migrations: {},
   vouchGate: { enabled: true, since: null },
   manualVouch: { enabled: true },
   vouchReactions: DEFAULT_VOUCH_REACTIONS,

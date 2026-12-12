@@ -258,7 +258,7 @@ const form = {
         .addStringOption((o) => o.setName("label").setDescription("Button/display name, e.g. RBX Plus"))
         .addStringOption((o) => o.setName("emoji").setDescription("Button emoji"))
         .addStringOption((o) => o.setName("header").setDescription("Header shown on the order form result"))
-        .addStringOption((o) => o.setName("fields").setDescription("Up to 4 comma-separated fields; one must contain “Robux”"))
+        .addStringOption((o) => o.setName("fields").setDescription("Up to 4 comma-separated fields, e.g. Username (RB / DC), Item, Amount / Quantity"))
     )
     .addSubcommand((s) => s.setName("remove").setDescription("Remove an order type").addStringOption((o) => o.setName("id").setDescription("Order type id").setRequired(true))),
   execute: guard(async (i) => {
@@ -286,7 +286,6 @@ const form = {
       if (fields.some((f) => f.length > 45)) return deny(i, "Each field name must be 45 characters or fewer.");
     }
     if (!cur && (!fields || !i.options.getString("label"))) return deny(i, "New order types need a `label` and `fields`.");
-    if (!fields.some((f) => /robux/i.test(f))) return deny(i, "One field must contain the word **Robux** (e.g. “Robux Amount”) so I can read the amount.");
     if (!cur && types.length >= 5) return deny(i, "You can have up to 5 order types.");
     const next = {
       id,
@@ -352,7 +351,7 @@ const vouch = {
         .addIntegerOption((o) => o.setName("starting_count").setDescription("Add past vouches to the counter (optional)").setMinValue(0))
     )
     .addSubcommand((s) =>
-      s.setName("add").setDescription("💙 Add a vouch — from your order, or type the details yourself (no ticket needed)")
+      s.setName("add").setDescription("💙 Post your vouch — no ticket needed")
         .addStringOption((o) => o.setName("feedback").setDescription("Your feedback").setRequired(true).setMinLength(5).setMaxLength(500))
         .addAttachmentOption((o) => o.setName("proof").setDescription("Screenshot of the successful transaction").setRequired(true))
         .addAttachmentOption((o) => o.setName("proof2").setDescription("Extra photo (optional)"))
@@ -360,11 +359,8 @@ const vouch = {
         .addAttachmentOption((o) => o.setName("proof4").setDescription("Extra photo (optional)"))
         .addAttachmentOption((o) => o.setName("proof5").setDescription("Extra photo (optional)"))
         .addAttachmentOption((o) => o.setName("proof6").setDescription("Extra photo (optional)"))
-        .addIntegerOption((o) => o.setName("order").setDescription("Buyers: which completed order (default: your latest)").setAutocomplete(true))
-        .addStringOption((o) => o.setName("item").setDescription("Type it yourself: what you bought, exactly as it should show (e.g. RBX Plus, payout)").setMaxLength(100))
-        .addStringOption((o) => o.setName("purchased").setDescription("Type it yourself: how much, exactly as it should show (e.g. 600 robux)").setMaxLength(100))
-        .addNumberOption((o) => o.setName("paid").setDescription("Optional: amount you paid in PHP").setMinValue(1))
-        .addUserOption((o) => o.setName("user").setDescription("Admin only: post this vouch for another member"))
+        .addStringOption((o) => o.setName("item").setDescription("What you bought, exactly as it should show (e.g. RBX Plus, payout). Empty = your last order").setMaxLength(100))
+        .addStringOption((o) => o.setName("purchased").setDescription("How much, exactly as it should show (e.g. 600 robux). Empty = your last order").setMaxLength(100))
     )
     .addSubcommand((s) =>
       s.setName("manual").setDescription("Allow or block buyers from typing their own vouch details (admin)")
@@ -378,7 +374,6 @@ const vouch = {
       s.setName("react-old").setDescription("😍 Add the reactions to vouches that are already posted (admin)")
         .addIntegerOption((o) => o.setName("limit").setDescription("How many recent messages to scan (default 200)").setMinValue(10).setMaxValue(500))
     ),
-  autocomplete: (i) => require("../flows/vouch").autocomplete(i),
   execute: async (i) => {
     const sub = i.options.getSubcommand();
     const V = require("../flows/vouch");

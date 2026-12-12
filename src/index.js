@@ -5,6 +5,7 @@ const { Orders, getCfg, setCfg, storageInfo } = require("./db");
 const { startBackups } = require("./backup");
 const { errEmbed, EPH, logErr } = require("./util");
 const commands = require("./commands");
+const { DEFAULT_ORDER_TYPES } = require("./theme");
 const orders = require("./flows/orders");
 const vouch = require("./flows/vouch");
 const embedStudio = require("./flows/embedBuilder");
@@ -51,10 +52,17 @@ async function boot(withMembers) {
 
   client.once(Events.ClientReady, async (c) => {
     console.log(`♐ Logged in as ${c.user.tag}`);
-    console.log("✦ Build: 2026-12-11-l (manual vouch, vouch roles + gate)");
+    console.log("✦ Build: 2026-12-12-n (vouch numbers follow the last post)");
     for (const g of c.guilds.cache.values())
       if (!allowed(g.id)) { console.log(`⚠️ Leaving unauthorised server "${g.name}" (${g.id}) — this bot only works in GUILD_ID.`); await g.leave().catch(() => {}); }
-    setCfg((cf) => { if (cf.vouchGate.since == null) cf.vouchGate.since = Date.now(); }); // the vouch rule only covers orders finished from now on
+    setCfg((cf) => {
+      if (cf.vouchGate.since == null) cf.vouchGate.since = Date.now();
+      // one-time: add the new "Others" order button next to RBX Plus / RBX Gifting
+      if (!cf.migrations?.others) {
+        cf.migrations = { ...cf.migrations, others: true };
+        if (!cf.orderTypes.some((t) => t.id === "others") && cf.orderTypes.length < 5) cf.orderTypes.push(structuredClone(DEFAULT_ORDER_TYPES.find((t) => t.id === "others")));
+      }
+    }); // the vouch rule only covers orders finished from now on
     c.user.setActivity("V’s Discounted ♡", { type: ActivityType.Watching });
     try { await registerCommands(); } catch (e) { logErr("register", e); }
     const st = storageInfo();

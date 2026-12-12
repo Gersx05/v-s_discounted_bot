@@ -34,7 +34,7 @@ const DEFAULT_TEXTS = {
   orderDetails: {
     title: "",
     description:
-      "♐︎・𝗢𝗥𝗗𝗘𝗥 𝗗𝗘𝗧𝗔𝗜𝗟𝗦\n⠀⠀⠀⠀✦ ─────── ✦\n𖤐 𝐂𝐮𝐬𝐭𝐨𝐦𝐞𝐫: {customer}\n𖤐 𝐎𝐫𝐝𝐞𝐫 𝐈𝐃: {orderid}\n𖤐 𝐎𝐫𝐝𝐞𝐫 𝐓𝐲𝐩𝐞: {type}\n╭・𝐎𝐫𝐝𝐞𝐫 𝐈𝐧𝐟𝐨𝐫𝐦𝐚𝐭𝐢𝐨𝐧\n│ ✦ Username: {username}\n│ ✦ Display Name: {displayname}\n│ ✦ Game Name: {game}\n│ ✦ Item Name: {item}\n│ ✦ Robux Amount: {amount} RBX\n╰────────────────\n⏳ 𝐒𝐭𝐚𝐭𝐮𝐬: {status}\n𓂃 Your order is now in queue, Archie!\n-# Kindly ping us once and patiently wait for confirmation.",
+      "♐︎・𝗢𝗥𝗗𝗘𝗥 𝗗𝗘𝗧𝗔𝗜𝗟𝗦\n⠀⠀⠀⠀✦ ─────── ✦\n𖤐 𝐂𝐮𝐬𝐭𝐨𝐦𝐞𝐫: {customer}\n𖤐 𝐎𝐫𝐝𝐞𝐫 𝐈𝐃: {orderid}\n𖤐 𝐎𝐫𝐝𝐞𝐫 𝐓𝐲𝐩𝐞: {type}\n╭・𝐎𝐫𝐝𝐞𝐫 𝐈𝐧𝐟𝐨𝐫𝐦𝐚𝐭𝐢𝐨𝐧\n│ ✦ Username: {username}\n│ ✦ Display Name: {displayname}\n│ ✦ Game Name: {game}\n│ ✦ Item Name: {item}\n│ ✦ Quantity: {quantity}\n│ ✦ Robux Amount: {amount} RBX\n╰────────────────\n⏳ 𝐒𝐭𝐚𝐭𝐮𝐬: {status}\n𓂃 Your order is now in queue, Archie!\n-# Kindly ping us once and patiently wait for confirmation.",
   },
   orderForm: {
     title: "",
@@ -145,6 +145,13 @@ const DEFAULT_ORDER_TYPES = [
     header: "𝐑𝐎𝐁𝐔𝐗 𝐕𝐈𝐀 𝐈𝐍-𝐆𝐀𝐌𝐄 𝐆𝐈𝐅𝐓𝐈𝐍𝐆",
     form: ["Roblox Username", "Game Name", "Item Name", "Robux Amount"],
   },
+  {
+    id: "others",
+    label: "Others",
+    emoji: "📦",
+    header: "𝐎𝐓𝐇𝐄𝐑 𝐎𝐑𝐃𝐄𝐑𝐒",
+    form: ["Username (RB / DC)", "Item", "Amount / Quantity"],
+  },
 ];
 
 // Sample data used by the live preview in /settings edit
@@ -175,7 +182,7 @@ const SAMPLE_BY_KEY = {
   inviteLeave: { ...SAMPLE, membername: "Newbie", inviter: "@Archie" },
   vouchPost: { ...SAMPLE, username: "Archie", roblox: "ArchieRBLX", item: "RBX Plus", paid: "₱250.00", feedback: "Fast and smooth transaction! Highly recommended." },
 };
-const ORDER_VARS = "{customer} {orderid} {type} {username} {displayname} {game} {item} {amount} {robux} {status} {total} {staff} {fields}";
+const ORDER_VARS = "{customer} {orderid} {type} {username} {displayname} {game} {item} {quantity} {amount} {robux} {status} {total} {staff} {fields}";
 const VARS_HINT = {
   orderDetails: ORDER_VARS, orderConfirmed: ORDER_VARS, orderForm: `{header} {formfields} ${ORDER_VARS}`,
   ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}",
