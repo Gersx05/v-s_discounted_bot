@@ -2,7 +2,7 @@
 const fs = require("fs");
 const path = require("path");
 const { SlashCommandBuilder, PermissionFlagsBits, ChannelType } = require("discord.js");
-const { DATA_DIR, getCfg, setCfg, Orders, exportData, importData } = require("../db");
+const { DATA_DIR, getCfg, setCfg, getKV, Orders, exportData, importData } = require("../db");
 const U = require("../util");
 const { TEXT_KEYS, DEFAULT_TEXTS, BUTTON_KEYS, DEFAULT_BUTTONS } = require("../theme");
 const C = require("../core");
@@ -351,16 +351,34 @@ const vouch = {
         .addIntegerOption((o) => o.setName("starting_count").setDescription("Add past vouches to the counter (optional)").setMinValue(0))
     )
     .addSubcommand((s) =>
-      s.setName("add").setDescription("💙 Post your vouch — no ticket needed")
-        .addStringOption((o) => o.setName("feedback").setDescription("Your feedback").setRequired(true).setMinLength(5).setMaxLength(500))
+      s.setName("add").setDescription("💙 Post a vouch — no ticket needed")
+        .addUserOption((o) => o.setName("user").setDescription("Who is vouching (pick yourself — admins can pick anyone)").setRequired(true))
+        .addStringOption((o) => o.setName("feedback").setDescription("The feedback").setRequired(true).setMinLength(5).setMaxLength(500))
         .addAttachmentOption((o) => o.setName("proof").setDescription("Screenshot of the successful transaction").setRequired(true))
+        .addStringOption((o) => o.setName("item").setDescription("What was bought, exactly as it should show (RBX Plus, payout…). Empty = last order").setMaxLength(100))
+        .addStringOption((o) => o.setName("purchased").setDescription("How much, exactly as it should show (600 robux, 4500rs…). Empty = last order").setMaxLength(100))
         .addAttachmentOption((o) => o.setName("proof2").setDescription("Extra photo (optional)"))
         .addAttachmentOption((o) => o.setName("proof3").setDescription("Extra photo (optional)"))
         .addAttachmentOption((o) => o.setName("proof4").setDescription("Extra photo (optional)"))
-        .addAttachmentOption((o) => o.setName("proof5").setDescription("Extra photo (optional)"))
-        .addAttachmentOption((o) => o.setName("proof6").setDescription("Extra photo (optional)"))
-        .addStringOption((o) => o.setName("item").setDescription("What you bought, exactly as it should show (e.g. RBX Plus, payout). Empty = your last order").setMaxLength(100))
-        .addStringOption((o) => o.setName("purchased").setDescription("How much, exactly as it should show (e.g. 600 robux). Empty = your last order").setMaxLength(100))
+    )
+    .addSubcommand((s) =>
+      s.setName("edit").setDescription("✏️ Edit a posted vouch by its message ID (admin)")
+        .addStringOption((o) => o.setName("message_id").setDescription("ID of the vouch post in the vouch channel").setRequired(true))
+        .addUserOption((o) => o.setName("user").setDescription("Change who the vouch belongs to"))
+        .addStringOption((o) => o.setName("feedback").setDescription("New feedback").setMaxLength(500))
+        .addStringOption((o) => o.setName("item").setDescription("New item (e.g. RBX Plus, payout)").setMaxLength(100))
+        .addStringOption((o) => o.setName("purchased").setDescription("New purchased text, exactly as it should show").setMaxLength(100))
+        .addAttachmentOption((o) => o.setName("proof").setDescription("New proof photo — replaces the old pictures"))
+        .addAttachmentOption((o) => o.setName("proof2").setDescription("Extra new photo (optional)"))
+        .addAttachmentOption((o) => o.setName("proof3").setDescription("Extra new photo (optional)"))
+        .addAttachmentOption((o) => o.setName("proof4").setDescription("Extra new photo (optional)"))
+    )
+    .addSubcommand((s) =>
+      s.setName("check").setDescription("📋 How many times someone vouched in the vouch channel")
+        .addUserOption((o) => o.setName("user").setDescription("Who to check (default: you)"))
+        .addUserOption((o) => o.setName("user2").setDescription("Second person (optional)"))
+        .addUserOption((o) => o.setName("user3").setDescription("Third person (optional)"))
+        .addBooleanOption((o) => o.setName("all").setDescription("Everyone at once, ranked (admin only)"))
     )
     .addSubcommand((s) =>
       s.setName("manual").setDescription("Allow or block buyers from typing their own vouch details (admin)")
@@ -378,9 +396,11 @@ const vouch = {
     const sub = i.options.getSubcommand();
     const V = require("../flows/vouch");
     if (sub === "add") return V.addVouch(i);
+    if (sub === "check") return V.checkVouches(i);
     if (sub === "count")
       return i.reply({ embeds: [themed({ accent: true }).setTitle("💙・ Total Vouches").setDescription(`**${V.vouchCount().toLocaleString()}** Archies have vouched for us so far! ♡`)] });
     if (!isAdmin(i.member)) return deny(i, "Only **admins** can use this.");
+    if (sub === "edit") return V.editVouch(i);
     if (sub === "manual") {
       const on = i.options.getBoolean("enabled");
       setCfg((c) => { c.manualVouch = { enabled: on }; });
@@ -407,6 +427,23 @@ const vouch = {
       if (start != null) c.vouchOffset = start;
     });
     return success(i, `Vouches will now be posted in ${ch}.${start != null ? ` Counter starts at **${start}**.` : ""}`);
+  },
+};
+
+/* ───────── /tip (staff) ───────── */
+const tip = {
+  data: new SlashCommandBuilder().setName("tip").setDescription("💸 Add a tip by hand (e.g. the buyer paid extra) and post it in the tips channel").setDMPermission(false)
+    .addUserOption((o) => o.setName("user").setDescription("Who tipped").setRequired(true))
+    .addNumberOption((o) => o.setName("amount").setDescription("Tip amount in PHP").setRequired(true).setMinValue(1).setMaxValue(1000000)),
+  execute: async (i) => {
+    if (!isStaff(i.member)) return deny(i, "Only **staff** can add tips.");
+    if (!getCfg().channels.tips) return deny(i, "Set the tips channel first in `/setup` → *Tips channel*.");
+    const user = i.options.getUser("user");
+    const amount = Math.round(i.options.getNumber("amount") * 100) / 100;
+    await i.deferReply({ flags: EPH });
+    const r = await require("../core").addManualTip(i.guild, i.channelId, user.id, amount, i.user.id);
+    if (!r.msg) return i.editReply({ embeds: [U.errEmbed("I couldn’t post in the tips channel. Check my permissions there.")] });
+    return i.editReply({ embeds: [okEmbed(`Tip of **${php(amount)}** from ${user} posted → ${r.msg.url}${r.attached ? "\n-# Added to this order — a refund will remove it too." : ""}`)] });
   },
 };
 
@@ -442,7 +479,7 @@ const stats = {
         { name: "📦 Total orders", value: String(orders.length), inline: true },
         { name: "⏳ Active", value: `${active.length} (${awaiting} awaiting verification)`, inline: true },
         { name: "📋 Open reports", value: String(reports), inline: true },
-        { name: "💸 Tips received", value: php(Orders.all().reduce((sum, x) => sum + (x.tip || 0), 0)), inline: true },
+        { name: "💸 Tips received", value: php(Orders.all().reduce((sum, x) => sum + (x.tip || 0), 0) + getKV("manual_tips", []).reduce((sum, t) => sum + t.amount, 0)), inline: true },
         { name: "💙 Vouches", value: String(require("../flows/vouch").vouchCount()), inline: true },
         { name: "👑 Top Archies", value: top.length ? top.map((t, n) => `${medals[n]} <@${t.user_id}> — ${php(t.s)} (${t.c})`).join("\n") : "*No completed orders yet*" }
       );
@@ -450,4 +487,4 @@ const stats = {
   },
 };
 
-module.exports = [setup, settings, form, payment, vouch, stats];
+module.exports = [setup, settings, form, payment, vouch, tip, stats];

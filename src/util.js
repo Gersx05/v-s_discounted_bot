@@ -72,6 +72,8 @@ function templateOf(key) {
     if (key === "payment" || key === "paymentSubmitted") desc = `${o.description}\n\n${parts.slice(1).join("\n\n")}`;
     if (key === "vouchPost") desc = `${parts.slice(0, 1)[0]}\n\n**Transaction Proof:**\n${o.description}`;
   }
+  // "{amount} RBX" would stamp RBX on payouts and typed vouches ("4500rs RBX"). {purchased} adds RBX only for Robux orders.
+  if (key === "vouchPost") desc = desc.replace(/\{amount\}\s*RBX/gi, "{purchased}");
   return { title: o.title ?? base.title, description: desc };
 }
 function getText(key, vars = {}) {

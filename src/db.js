@@ -172,6 +172,14 @@ const Vouches = {
     save();
     return row.id;
   },
+  byMessage: (messageId) => clone(store.vouches.find((v) => v.message_id === messageId)),
+  update(id, patch) {
+    const v = store.vouches.find((x) => x.id === id);
+    if (!v) return null;
+    Object.assign(v, clone(patch));
+    save();
+    return clone(v);
+  },
   setMessage(id, messageId) {
     const v = store.vouches.find((x) => x.id === id);
     if (v) { v.message_id = messageId; save(); }

@@ -78,6 +78,8 @@ const DEFAULT_TEXTS = {
 };
 
 const _MORE_TEXTS = {
+  vouchCheck: { title: "📋・ VOUCH CHECK", description: "{list}\n\n-# Counted from the posts in {channel}" },
+  vouchCheckAll: { title: "🏆・ ALL VOUCHES", description: "{list}\n\n**{total}** vouches from **{people}** people ・ {channel}" },
   vouchRequired: {
     title: "⚠️・ You did not vouch this order!",
     description:
@@ -167,6 +169,8 @@ const SAMPLE_BY_KEY = {
   payment: { ...SAMPLE, method: "GCash", accountname: "V. Discounted", accountnumber: "09123456789" },
   paymentSubmitted: { ...SAMPLE, submitted: "5 minutes ago" },
   closeDM: { ...SAMPLE, name: "Archie" },
+  vouchCheck: { ...SAMPLE, list: "<@1> — **3** vouches • last 2 days ago", channel: "#vouches" },
+  vouchCheckAll: { ...SAMPLE, list: "🥇 @Archie — **12**\n🥈 @Bea — **8**", total: "81", people: "40", channel: "#vouches" },
   vouchRequired: { ...SAMPLE, total: "₱350.00", count: "1" },
   orderRefunded: { ...SAMPLE, staff: "@Staff", reason: "Changed my mind", total: "₱350.00", tipnote: "Your tip of ₱50.00 was removed too." },
   tipPost: { ...SAMPLE, username: "Archie", amount: "50", tip: "₱50.00" },
@@ -188,10 +192,12 @@ const VARS_HINT = {
   ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}",
   payment: "{method} {accountname} {accountnumber} {total} {orderid} {robux} {customer} {type}",
   paymentSubmitted: "{orderid} {customer} {total} {paidamount} {tip} {robux} {submitted} {type}",
-  vouchPost: "{customer} {username} {roblox} {type} {item} {purchased} {amount} {robux} {paid} {total} {feedback} {n} {shop}",
+  vouchPost: "{customer} {username} {name} {roblox} {type} {item} {purchased} {amount} {robux} {paid} {total} {feedback} {n} {shop}",
   closeDM: `${ORDER_VARS} {name} {ticket}`,
   orderRefunded: `${ORDER_VARS} {reason} {tipnote}`,
   vouchRequired: `${ORDER_VARS} {ticket} {count}`,
+  vouchCheck: "{list} {channel} {count} {total}",
+  vouchCheckAll: "{list} {total} {people} {channel}",
   tipPost: "{username} {customer} {amount} {tip} {total} {paid} {orderid} {type}",
   giveaway: "{prize} {description} {host} {hostname} {winners} {entries} {started} {startedat} {ends} {endsat} {id}",
   giveawayEnded: "{prize} {host} {winnerlist} {winners} {entries} {startedat} {endedat} {ends} {id}",

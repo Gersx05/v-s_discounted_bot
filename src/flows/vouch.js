@@ -12,7 +12,7 @@ const FILE_MODAL =
   typeof D.LabelBuilder === "function" && typeof D.FileUploadBuilder === "function" &&
   typeof D.ModalSubmitFields?.prototype?.getUploadedFiles === "function";
 
-const MAX_PHOTOS = 6;
+const MAX_PHOTOS = 4;
 const isImg = (a) => (a.contentType || "").startsWith("image/");
 const collectors = new Map();
 const busy = new Set();
@@ -22,26 +22,32 @@ const vouchCount = () => Vouches.count() + (getCfg().vouchOffset || 0);
 
 const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/**
- * The number on the LAST vouch post in the vouch channel (so #004 is followed by #005).
- * Reads the position of {n} in your /settings edit key:vouchPost template, so it keeps working after you restyle it.
- * Returns null when it can’t find one (empty channel, template without {n}).
- */
-async function lastVouchNumber(vch, botId) {
+/** Regex for "the number after your VOUCH label" — built from where {n} sits in /settings edit key:vouchPost. */
+function numberRegex() {
   const t = U.templateOf("vouchPost");
   const line = `${t.title}\n${t.description}`.split("\n").find((l) => l.includes("{n}"));
   if (!line) return null;
   const prefix = line.slice(0, line.indexOf("{n}"));
   if (!prefix.trim()) return null;
-  const re = new RegExp(escapeRe(prefix).replace(/\\\{\w+\\\}/g, ".*?") + "(\\d+)");
+  return new RegExp(escapeRe(prefix).replace(/\\\{\w+\\\}/g, ".*?") + "(\\d+)");
+}
+const numberIn = (m, re) => {
+  for (const e of m.embeds) {
+    const hit = re.exec(`${e.title || ""}\n${e.description || ""}`);
+    if (hit) return parseInt(hit[1], 10);
+  }
+  return null;
+};
+/** The number on the LAST vouch post in the vouch channel (so #004 is followed by #005). null when none is found. */
+async function lastVouchNumber(vch, botId) {
+  const re = numberRegex();
+  if (!re) return null;
   const msgs = await vch.messages.fetch({ limit: 50 }).catch(() => null);
   if (!msgs) return null;
   for (const m of msgs.values()) {
     if (m.author.id !== botId) continue;
-    for (const e of m.embeds) {
-      const hit = re.exec(`${e.title || ""}\n${e.description || ""}`);
-      if (hit) return parseInt(hit[1], 10);
-    }
+    const n = numberIn(m, re);
+    if (n != null) return n;
   }
   return null;
 }
@@ -54,43 +60,51 @@ const inVouchLock = (fn) => {
   return run;
 };
 const postVouch = (guild, u) => inVouchLock(() => postVouchNow(guild, u));
+const scanCache = { at: 0, rows: null }; // used by /vouch check; cleared whenever a vouch is posted or edited
 
-/** Saves + publishes a vouch (feedback + 1-6 photos). Rolls back the record if posting fails. */
+function vouchVars(u, n) {
+  const purchased = u.purchased ?? rbx(u.robux);
+  return {
+    n, feedback: u.feedback,
+    customer: `<@${u.userId}>`,
+    username: `<@${u.userId}>`, // a real mention, so the buyer is clickable
+    name: u.name, // plain Discord name
+    roblox: u.roblox ?? null, // Roblox username(s) from the order (hidden line if none)
+    type: u.item, item: u.item, // what was bought, e.g. "RBX Plus" — or exactly what the buyer typed
+    // {purchased} / {robux} = "500 RBX" for Plus / Gifting tickets, or EXACTLY what was typed / the Others item
+    purchased, robux: purchased,
+    // {amount} = just the number ("600" from "600 robux")
+    amount:
+      u.purchased != null
+        ? /^\s*[\d,]+(?:\.\d+)?\s*(?:rbx|robux|r\$)?\s*$/i.test(u.purchased) ? u.purchased.replace(/[^\d.,]/g, "") : u.purchased
+        : u.robux != null ? Number(u.robux).toLocaleString("en-US") : null,
+    paid: u.price != null ? php(u.price) : null, total: u.price != null ? php(u.price) : null, // line hidden when no price
+  };
+}
+/** The vouch card, plus one picture-embed per extra photo underneath (card first, then pic1, pic2 …). */
+function buildVouchEmbeds(u, n, fileNames, avatarUrl) {
+  const e = U.textEmbed("vouchPost", vouchVars(u, n), { accent: true, thumb: false });
+  e.setThumbnail(avatarUrl);
+  const embeds = [e];
+  if (fileNames.length === 1) e.setImage(`attachment://${fileNames[0]}`); // one photo: inside the card
+  else for (const f of fileNames) embeds.push(new D.EmbedBuilder().setColor(e.toJSON().color ?? 0x0b1739).setImage(`attachment://${f}`));
+  return embeds;
+}
+
+/** Saves + publishes a vouch (feedback + 1-4 photos). Rolls back the record if posting fails. */
 async function postVouchNow(guild, u) {
   const vch = await guild.channels.fetch(getCfg().channels.vouch).catch(() => null);
   if (!vch) throw new Error("vouch channel missing");
-  const rowId = Vouches.add({ order_id: u.orderId, user_id: u.user.id, rating: null, feedback: u.feedback });
+  const last = await lastVouchNumber(vch, guild.client.user.id);
+  const n = pad(last != null ? last + 1 : vouchCount() + 1); // continue from the last post in the channel
+  const data = { item: u.item, purchased: u.purchased ?? null, robux: u.robux ?? null, price: u.price ?? null, roblox: u.roblox ?? null };
+  const rowId = Vouches.add({ order_id: u.orderId, user_id: u.user.id, rating: null, feedback: u.feedback, number: n, data });
   try {
-    const last = await lastVouchNumber(vch, guild.client.user.id);
-    const n = pad(last != null ? last + 1 : vouchCount()); // continue from the last post in the channel
-    const e = U.textEmbed(
-      "vouchPost",
-      {
-        n, feedback: u.feedback,
-        customer: `<@${u.user.id}>`,
-        username: u.user.globalName || u.user.username, // Discord name of the buyer
-        roblox: u.roblox ?? null, // Roblox username(s) from the order (hidden line if none)
-        type: u.item, item: u.item, // what was bought, e.g. "RBX Plus" — or exactly what the buyer typed
-        // {purchased} / {robux} = "500 RBX" from an order, or EXACTLY what the buyer typed in a manual vouch
-        purchased: u.purchased ?? rbx(u.robux),
-        robux: u.purchased ?? rbx(u.robux),
-        // {amount} = just the number ("600" from "600 robux"), so templates with "{amount} RBX" still look right
-        amount:
-          u.purchased != null
-            ? /^\s*[\d,]+(?:\.\d+)?\s*(?:rbx|robux|r\$)?\s*$/i.test(u.purchased) ? u.purchased.replace(/[^\d.,]/g, "") : u.purchased
-            : u.robux != null ? Number(u.robux).toLocaleString("en-US") : null,
-        paid: u.price != null ? php(u.price) : null, total: u.price != null ? php(u.price) : null, // line hidden when no price
-      },
-      { accent: true, thumb: false }
-    );
-    e.setThumbnail(u.user.displayAvatarURL({ size: 256 }));
-    const embeds = [e];
-    if (u.files.length === 1) e.setImage(`attachment://${u.files[0].name}`); // one photo: inside the card
-    else
-      // 2+ photos: the card first, then every photo in order underneath (pic1, pic2, pic3 …)
-      for (const f of u.files) embeds.push(new D.EmbedBuilder().setColor(e.toJSON().color ?? 0x0b1739).setImage(`attachment://${f.name}`));
+    const card = { ...data, userId: u.user.id, name: u.user.globalName || u.user.username, feedback: u.feedback };
+    const embeds = buildVouchEmbeds(card, n, u.files.map((f) => f.name), u.user.displayAvatarURL({ size: 256 }));
     const posted = await vch.send({ embeds, files: u.files.map((f) => new AttachmentBuilder(f.buf, { name: f.name })) });
     Vouches.setMessage(rowId, posted.id);
+    scanCache.rows = null;
     addReactions(posted).catch(() => {}); // auto-react in the background
     return posted;
   } catch (err) {
@@ -154,9 +168,9 @@ const downloadAll = (atts) =>
   );
 
 /** Posts a vouch for a real completed order (item / Robux / price always come from the saved order). */
-async function finishVouch(i, o, feedback, atts) {
+async function finishVouch(i, o, feedback, atts, user = i.user) {
   const files = await downloadAll(atts);
-  const posted = await postVouch(i.guild, { user: i.user, orderId: o.id, item: C.vouchItem(o), roblox: C.orderVars(o).username, robux: o.robux, purchased: C.purchasedText(o), price: o.price, feedback, files });
+  const posted = await postVouch(i.guild, { user, orderId: o.id, item: C.vouchItem(o), roblox: C.orderVars(o).username, robux: o.robux, purchased: C.purchasedText(o), price: o.price, feedback, files });
   Orders.update(o.id, { vouched: 1 });
   await C.syncVouchRoles(i.guild, o.user_id); // "buyiesss" role, drop "no vouch"
   return posted;
@@ -167,17 +181,21 @@ const confirmPayload = (posted) => ({ embeds: [U.textEmbed("vouchConfirm", {}, {
 const lastManual = new Map();
 
 async function addVouch(i) {
-  const proofs = ["proof", "proof2", "proof3", "proof4", "proof5", "proof6"].map((k) => i.options.getAttachment(k)).filter(Boolean);
+  const proofs = ["proof", "proof2", "proof3", "proof4"].map((k) => i.options.getAttachment(k)).filter(Boolean);
   if (!proofs.every(isImg)) return deny(i, "Every proof must be an **image** (screenshot).");
   if (!getCfg().channels.vouch) return deny(i, "The vouch channel isn’t configured yet. Please ping staff.");
   const feedback = i.options.getString("feedback").trim();
+  const target = i.options.getUser("user");
+  const admin = isAdmin(i.member);
+  if (target.bot) return deny(i, "Bots can’t vouch.");
+  if (target.id !== i.user.id && !admin) return deny(i, "You can only vouch for yourself — pick **your own name** in `user`.");
+  const forOther = target.id !== i.user.id;
   const item = i.options.getString("item")?.trim();
   const purchased = i.options.getString("purchased")?.trim();
 
-  /* ── typed by the buyer: shows EXACTLY what they wrote (the vouch is always posted as the person who ran the command) ── */
+  /* ── typed by hand: shows EXACTLY what was written ── */
   if (item || purchased) {
-    if (!item || !purchased) return deny(i, "Fill in both `item` (e.g. RBX Plus, payout) and `purchased` (e.g. 600 robux) — or leave both empty to use your last order.");
-    const admin = isAdmin(i.member);
+    if (!item || !purchased) return deny(i, "Fill in both `item` (e.g. RBX Plus, payout) and `purchased` (e.g. 600 robux) — or leave both empty to use the last order.");
     if (!admin && getCfg().manualVouch?.enabled === false) return deny(i, "Typing your own vouch is turned off. Please use the **Leave a Vouch** button in your ticket.");
     if (!admin) {
       const wait = 60_000 - (Date.now() - (lastManual.get(i.user.id) || 0));
@@ -187,31 +205,189 @@ async function addVouch(i) {
     await i.deferReply({ flags: EPH });
     try {
       const files = await downloadAll(proofs);
-      const posted = await postVouch(i.guild, { user: i.user, orderId: -Math.floor(Date.now() + Math.random() * 1000), item, purchased, robux: null, price: null, feedback, files });
-      C.consumeOldestUnvouched(i.user.id); // covers their oldest unvouched order, if they had one
-      await C.syncVouchRoles(i.guild, i.user.id);
-      return i.editReply(confirmPayload(posted));
+      const posted = await postVouch(i.guild, { user: target, orderId: -Math.floor(Date.now() + Math.random() * 1000), item, purchased, robux: null, price: null, feedback, files });
+      C.consumeOldestUnvouched(target.id); // covers their oldest unvouched order, if they had one
+      await C.syncVouchRoles(i.guild, target.id);
+      return i.editReply(forOther ? { embeds: [okEmbed(`Vouch added for ${target} → ${posted.url}`)] } : confirmPayload(posted));
     } catch (err) {
       logErr("vouch add (typed)", err);
       return i.editReply({ embeds: [errEmbed("I couldn’t post that vouch. Please try again or ping staff.")] });
     }
   }
 
-  /* ── nothing typed: details come from the buyer’s latest completed order ── */
-  const o = vouchable(i.user.id).pop();
-  if (!o) return deny(i, "I couldn’t find a completed order of yours to fill in.\n-# Type your own: add `item` (e.g. RBX Plus) and `purchased` (e.g. 600 robux).");
-  if (busy.has(o.id)) return deny(i, "Your vouch is already being posted.");
+  /* ── nothing typed: details come from that member’s latest completed order ── */
+  const o = vouchable(target.id).pop();
+  if (!o) return deny(i, `I couldn’t find a completed order of ${forOther ? `${target}’s` : "yours"} to fill in.\n-# Type it yourself: add \`item\` (e.g. RBX Plus) and \`purchased\` (e.g. 600 robux).`);
+  if (busy.has(o.id)) return deny(i, "That vouch is already being posted.");
   busy.add(o.id);
   await i.deferReply({ flags: EPH });
   try {
-    const posted = await finishVouch(i, o, feedback, proofs);
-    await i.editReply(confirmPayload(posted));
+    const posted = await finishVouch(i, o, feedback, proofs, target);
+    await i.editReply(forOther ? { embeds: [okEmbed(`Vouch added for ${target} → ${posted.url}`)] } : confirmPayload(posted));
   } catch (err) {
     logErr("vouch add", err);
     await i.editReply({ embeds: [errEmbed("I couldn’t post your vouch. Please try again or ping staff.")] });
   } finally {
     busy.delete(o.id);
   }
+}
+
+/* ═════════════ /vouch edit (admin) — change a posted vouch by its message ID ═════════════ */
+async function editVouch(i) {
+  const vch = await i.guild.channels.fetch(getCfg().channels.vouch || "0").catch(() => null);
+  if (!vch) return deny(i, "Set the vouch channel first with `/vouch setup`.");
+  const mid = i.options.getString("message_id").trim();
+  const msg = await vch.messages.fetch(mid).catch(() => null);
+  if (!msg || msg.author.id !== i.client.user.id || !msg.embeds.length) return deny(i, `I can only edit vouch posts I made in ${vch}. Check the message ID.`);
+  const proofs = ["proof", "proof2", "proof3", "proof4"].map((k) => i.options.getAttachment(k)).filter(Boolean);
+  if (!proofs.every(isImg)) return deny(i, "Every proof must be an **image**.");
+
+  const rec = Vouches.byMessage(mid);
+  const order = rec?.order_id > 0 ? Orders.byId(rec.order_id) : null;
+  const base = rec?.data ?? {
+    item: order ? C.vouchItem(order) : null, purchased: order ? C.purchasedText(order) : null,
+    robux: order?.robux ?? null, price: order?.price ?? null, roblox: order ? C.orderVars(order).username : null,
+  };
+  const typedPurchased = i.options.getString("purchased")?.trim();
+  const userId = i.options.getUser("user")?.id || rec?.user_id;
+  const re = numberRegex();
+  const old = re ? numberIn(msg, re) : null;
+  const n = rec?.number ?? (old != null ? pad(old) : null);
+  const card = {
+    ...base,
+    item: i.options.getString("item")?.trim() ?? base.item,
+    purchased: typedPurchased ?? base.purchased,
+    robux: typedPurchased ? null : base.robux,
+    feedback: i.options.getString("feedback")?.trim() ?? rec?.feedback,
+  };
+  const missing = [!userId && "`user`", !card.feedback && "`feedback`", !card.item && "`item`", n == null && "the vouch number"].filter(Boolean);
+  if (missing.length) return deny(i, `I couldn’t read everything from this older vouch. Please also give: ${missing.join(", ")}.`);
+
+  await i.deferReply({ flags: EPH });
+  try {
+    const user = await i.client.users.fetch(userId);
+    card.userId = user.id;
+    card.name = user.globalName || user.username;
+    const newFiles = proofs.length ? await downloadAll(proofs) : null;
+    const names = newFiles ? newFiles.map((f) => f.name) : [...msg.attachments.values()].map((a) => a.name);
+    const payload = { embeds: buildVouchEmbeds(card, n, names, user.displayAvatarURL({ size: 256 })) };
+    if (newFiles) {
+      payload.files = newFiles.map((f) => new AttachmentBuilder(f.buf, { name: f.name }));
+      payload.attachments = []; // the old pictures are replaced
+    }
+    await msg.edit(payload);
+    if (rec) Vouches.update(rec.id, { user_id: user.id, feedback: card.feedback, number: n, data: { item: card.item, purchased: card.purchased ?? null, robux: card.robux ?? null, price: card.price ?? null, roblox: card.roblox ?? null } });
+    scanCache.rows = null;
+    await i.editReply({ embeds: [okEmbed(`Vouch updated → ${msg.url}`)] });
+  } catch (err) {
+    logErr("vouch edit", err);
+    await i.editReply({ embeds: [errEmbed("I couldn’t edit that vouch. Check my permissions in the vouch channel.")] });
+  }
+}
+
+/* ═════════════ /vouch check — how many times someone vouched in the vouch channel ═════════════ */
+const norm = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+const medals = ["🥇", "🥈", "🥉"];
+const nameCache = new Map(); // member id → their names (for joining old name-only posts)
+
+/** Regexes that pull "who vouched" back out of a post, from where {customer}/{username}/{name} sit in your template. */
+function whoRegexes() {
+  const t = U.templateOf("vouchPost");
+  const lines = `${t.title}\n${t.description}`.split("\n");
+  const lit = (x) => escapeRe(x).replace(/\\\{\w+\\\}/g, ".*?");
+  const out = [];
+  for (const ph of ["customer", "username", "name"]) {
+    const line = lines.find((l) => l.includes(`{${ph}}`));
+    if (!line) continue;
+    const at = line.indexOf(`{${ph}}`);
+    out.push(new RegExp(`^${lit(line.slice(0, at))}(.+?)${lit(line.slice(at + ph.length + 2))}\\s*$`));
+  }
+  return out;
+}
+/** Who a post belongs to — by saved record, @mention, profile picture, or the name written in it (older posts had no mention). */
+function describePost(m, res) {
+  let userId = Vouches.byMessage(m.id)?.user_id || null;
+  let name = null;
+  for (const e of m.embeds) {
+    for (const line of String(e.description || "").split("\n")) {
+      for (const re of res) {
+        const h = re.exec(line.trim());
+        if (!h) continue;
+        const mention = /^<@!?(\d+)>$/.exec(h[1].trim());
+        if (mention) userId = userId || mention[1];
+        else name = name || h[1].trim();
+      }
+    }
+    if (!userId) userId = /\/avatars\/(\d+)\//.exec(e.thumbnail?.url || "")?.[1] || null;
+  }
+  return { url: m.url, at: m.createdTimestamp, userId, name };
+}
+async function scanVouches(guild) {
+  if (scanCache.rows && Date.now() - scanCache.at < 120_000) return scanCache.rows;
+  const vch = await guild.channels.fetch(getCfg().channels.vouch || "0").catch(() => null);
+  if (!vch) return null;
+  const res = whoRegexes();
+  const rows = [];
+  let before, seen = 0;
+  while (seen < 3000) {
+    const batch = await vch.messages.fetch({ limit: 100, before }).catch(() => null);
+    if (!batch?.size) break;
+    for (const m of batch.values()) {
+      seen++;
+      if (m.author.id === guild.client.user.id && m.embeds.length) rows.push(describePost(m, res));
+    }
+    before = batch.last().id;
+  }
+  Object.assign(scanCache, { at: Date.now(), rows });
+  return rows;
+}
+
+async function checkVouches(i) {
+  const all = i.options.getBoolean("all");
+  if (all && !isAdmin(i.member)) return deny(i, "Only **admins** can check everyone at once. Pick up to 3 people with `user`.");
+  const users = ["user", "user2", "user3"].map((k) => i.options.getUser(k)).filter(Boolean);
+  if (!all && !users.length) users.push(i.user);
+  const vchId = getCfg().channels.vouch;
+  if (!vchId) return deny(i, "The vouch channel isn’t configured yet.");
+  await i.deferReply({ flags: EPH });
+  const rows = await scanVouches(i.guild);
+  if (!rows) return i.editReply({ embeds: [errEmbed("I can’t read the vouch channel.")] });
+
+  if (all) {
+    // posts that only have a name are joined to the member who has that name, so nobody is counted twice
+    const nameToId = new Map();
+    for (const id of [...new Set(rows.map((r) => r.userId).filter(Boolean))].slice(0, 80)) {
+      if (!nameCache.has(id)) {
+        const m = await i.guild.members.fetch(id).catch(() => null);
+        const u = m?.user || (await i.client.users.fetch(id).catch(() => null));
+        nameCache.set(id, [u?.username, u?.globalName, m?.displayName].map(norm).filter(Boolean));
+      }
+      for (const n of nameCache.get(id)) nameToId.set(n, id);
+    }
+    const by = new Map();
+    for (const r0 of rows) {
+      const r = { ...r0, userId: r0.userId || (r0.name ? nameToId.get(norm(r0.name)) : null) || null };
+      const key = r.userId ? `i${r.userId}` : r.name ? `n${norm(r.name)}` : null;
+      if (!key) continue;
+      const e = by.get(key) || { n: 0, userId: r.userId, name: r.name };
+      e.n++;
+      by.set(key, e);
+    }
+    const top = [...by.values()].sort((a, b) => b.n - a.n).slice(0, 30);
+    const list = top.length ? top.map((e, k) => `${medals[k] || `\`#${k + 1}\``} ${e.userId ? `<@${e.userId}>` : `**${e.name}**`} — **${e.n}**`).join("\n") : "*No vouches found.*";
+    return i.editReply({ embeds: [U.textEmbed("vouchCheckAll", { list, total: String(rows.length), people: String(by.size), channel: `<#${vchId}>` }, { accent: true, thumb: false })], allowedMentions: { parse: [] } });
+  }
+
+  const lines = [];
+  let total = 0;
+  for (const u of users) {
+    const member = await i.guild.members.fetch(u.id).catch(() => null);
+    const names = new Set([u.username, u.globalName, member?.displayName, member?.nickname].map(norm).filter(Boolean));
+    const mine = rows.filter((r) => r.userId === u.id || (r.name && names.has(norm(r.name))));
+    total += mine.length;
+    lines.push(mine.length ? `<@${u.id}> — **${mine.length}** vouch${mine.length === 1 ? "" : "es"} • last <t:${Math.floor(mine[0].at / 1000)}:R> • [jump](${mine[0].url})` : `<@${u.id}> — **0** vouches yet`);
+  }
+  return i.editReply({ embeds: [U.textEmbed("vouchCheck", { list: lines.join("\n"), total: String(total), count: String(users.length), channel: `<#${vchId}>` }, { accent: true, thumb: false })], allowedMentions: { parse: [] } });
 }
 
 /* ═════════════ Leave a Vouch button ═════════════ */
@@ -235,7 +411,7 @@ async function start(i) {
   if (!vch || !(await i.guild.channels.fetch(vch).catch(() => null))) return deny(i, "The vouch channel isn’t configured yet. Please ping staff.");
 
   if (FILE_MODAL)
-    // everything in ONE pop-up: feedback + photos (1 is enough, up to 6)
+    // everything in ONE pop-up: feedback + photos (1 is enough, up to 4)
     return i.showModal(
       new D.ModalBuilder()
         .setCustomId("vouch:mvouch")
@@ -249,8 +425,8 @@ async function start(i) {
             ),
           new D.LabelBuilder()
             .setLabel("Photo proof of your transaction")
-            .setDescription("Upload 1 to 6 photos. Please hide private info.")
-            .setFileUploadComponent(new D.FileUploadBuilder().setCustomId("proof").setMinValues(1).setMaxValues(MAX_PHOTOS).setRequired(true))
+            .setDescription("Upload 1 to 4 photos. No upload box? Just press Submit, then send them in the ticket.")
+            .setFileUploadComponent(new D.FileUploadBuilder().setCustomId("proof").setMinValues(0).setMaxValues(MAX_PHOTOS).setRequired(false))
         )
     );
   return i.showModal(modal("vouch:mtext", "♡・ Leave a Vouch", [{ id: "feedback", label: "Feedback", long: true, min: 5, max: 500, ph: "Fast and smooth transaction! Highly recommended." }]));
@@ -261,7 +437,7 @@ async function submitFile(i) {
   if (!o) return;
   const feedback = i.fields.getTextInputValue("feedback").trim();
   const atts = [...(i.fields.getUploadedFiles("proof")?.values() || [])].filter(isImg);
-  if (!atts.length) return deny(i, "Please attach at least **1 photo** (a screenshot of your transaction).");
+  if (!atts.length) return collectPhotos(i, o, feedback); // no upload box on this device → send the photos in the ticket
   if (busy.has(o.id)) return deny(i, "Your vouch is already being posted.");
   busy.add(o.id);
   await i.deferReply({ flags: EPH });
@@ -281,7 +457,10 @@ async function submitFile(i) {
 async function submitText(i) {
   const o = await guard(i);
   if (!o) return;
-  const feedback = i.fields.getTextInputValue("feedback").trim();
+  return collectPhotos(i, o, i.fields.getTextInputValue("feedback").trim());
+}
+
+async function collectPhotos(i, o, feedback) {
   await i.reply({
     embeds: [
       themed({ accent: true, thumb: false })
@@ -324,4 +503,4 @@ async function handle(i) {
   if (i.customId === "vouch:mtext") return submitText(i);
 }
 
-module.exports = { handle, vouchCount, addVouch, reactOld, lastVouchNumber };
+module.exports = { handle, vouchCount, addVouch, editVouch, checkVouches, reactOld, lastVouchNumber };

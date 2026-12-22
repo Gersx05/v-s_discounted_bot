@@ -52,7 +52,7 @@ async function boot(withMembers) {
 
   client.once(Events.ClientReady, async (c) => {
     console.log(`♐ Logged in as ${c.user.tag}`);
-    console.log("✦ Build: 2026-12-12-n (vouch numbers follow the last post)");
+    console.log("✦ Build: 2026-12-22-o (vouch user/edit/check, /tip, proof fallback)");
     for (const g of c.guilds.cache.values())
       if (!allowed(g.id)) { console.log(`⚠️ Leaving unauthorised server "${g.name}" (${g.id}) — this bot only works in GUILD_ID.`); await g.leave().catch(() => {}); }
     setCfg((cf) => {

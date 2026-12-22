@@ -1,6 +1,6 @@
 "use strict";
 const { PermissionFlagsBits: P, AttachmentBuilder, ButtonStyle } = require("discord.js");
-const { getCfg, Orders, Vouches } = require("./db");
+const { getCfg, Orders, Vouches, getKV, setKV } = require("./db");
 const U = require("./util");
 const { pad, php, rbx, sanitize, parseInt0, isStaff, themed, textEmbed, errEmbed, okEmbed, deny, btn, row, logErr } = U;
 
@@ -266,15 +266,15 @@ async function claimOrder(guild, o, staffId) {
 const fmtNum = (n) => (Number.isInteger(n) ? n.toLocaleString("en-US") : Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 
 /** Anything paid above the set price is a tip → announced in the tips channel. */
-async function postTip(guild, o, tip) {
+async function postTipMessage(guild, userId, tip, extra = {}) {
   try {
     const id = getCfg().channels.tips;
     const ch = id ? await guild.channels.fetch(id).catch(() => null) : null;
-    if (!ch) return false;
-    const user = await guild.client.users.fetch(o.user_id).catch(() => null);
+    if (!ch) return null;
+    const user = await guild.client.users.fetch(userId).catch(() => null);
     const e = textEmbed(
       "tipPost",
-      { ...orderVars(o), username: user ? user.globalName || user.username : "Someone", customer: `<@${o.user_id}>`, amount: fmtNum(tip), tip: php(tip), paid: php(o.paid_amount), total: php(o.price) },
+      { orderid: null, type: null, paid: null, total: null, ...extra, username: user ? user.globalName || user.username : "Someone", customer: `<@${userId}>`, amount: fmtNum(tip), tip: php(tip) },
       { accent: true, thumb: false }
     );
     return await ch.send({ embeds: [e] });
@@ -282,6 +282,27 @@ async function postTip(guild, o, tip) {
     logErr("tip", e);
     return null;
   }
+}
+const postTip = (guild, o, tip) => postTipMessage(guild, o.user_id, tip, { ...orderVars(o), paid: php(o.paid_amount), total: php(o.price) });
+
+/** /tip — staff adds a tip by hand. Inside that buyer's own ticket it joins the order (so a refund removes it too). */
+async function addManualTip(guild, channelId, userId, amount, byId) {
+  const o = Orders.byChannel(channelId);
+  const attach = !!(o && o.kind === "order" && o.user_id === userId && o.status !== "refunded");
+  const msg = await postTipMessage(guild, userId, amount, attach ? { ...orderVars(o), paid: o.paid_amount ? php(o.paid_amount) : null, total: o.price != null ? php(o.price) : null } : {});
+  if (!msg) return { msg: null, attached: false };
+  if (attach)
+    Orders.update(o.id, {
+      tip: Math.round(((o.tip || 0) + amount) * 100) / 100,
+      tip_channel_id: o.tip_channel_id || msg.channelId,
+      ...(o.tip_msg_id ? { tip_extra: [...(o.tip_extra || []), msg.id] } : { tip_msg_id: msg.id }),
+    });
+  else {
+    const list = getKV("manual_tips", []);
+    list.push({ user_id: userId, amount, by: byId, at: Date.now(), msg_id: msg.id, channel_id: msg.channelId });
+    setKV("manual_tips", list);
+  }
+  return { msg, attached: attach };
 }
 
 async function markPaid(guild, ch, o, staffId, how = "Verified") {
@@ -441,13 +462,16 @@ async function vouchRequiredPayload(guild, userId) {
 async function refundOrder(guild, ch, o, staff, reason) {
   const hadPayment = o.status === "payment_submitted";
   let tipRemoved = null; // null = no tip post, true = deleted, false = couldn't delete
-  if (o.tip_msg_id && o.tip_channel_id) {
+  const tipIds = [o.tip_msg_id, ...(o.tip_extra || [])].filter(Boolean);
+  if (tipIds.length && o.tip_channel_id) {
     const tch = await guild.channels.fetch(o.tip_channel_id).catch(() => null);
-    const m = tch ? await tch.messages.fetch(o.tip_msg_id).catch(() => null) : null;
-    if (m) tipRemoved = await m.delete().then(() => true).catch(() => false);
+    for (const id of tipIds) {
+      const m = tch ? await tch.messages.fetch(id).catch(() => null) : null;
+      if (m) tipRemoved = (tipRemoved ?? true) && (await m.delete().then(() => true).catch(() => false));
+    }
   }
   const oldTip = o.tip || 0;
-  o = Orders.update(o.id, { status: "refunded", refunded_by: staff.id, refunded_at: Date.now(), refund_reason: reason || null, tip: 0, tip_refunded: oldTip, tip_msg_id: null });
+  o = Orders.update(o.id, { status: "refunded", refunded_by: staff.id, refunded_at: Date.now(), refund_reason: reason || null, tip: 0, tip_refunded: oldTip, tip_msg_id: null, tip_extra: [] });
   if (hadPayment) await settlePaymentMsg(ch, o, `↩️ Cancelled by <@${staff.id}>`);
   await syncVouchRoles(guild, o.user_id);
   await syncTicket(guild, o);
@@ -491,7 +515,7 @@ async function reopenTicket(guild, ch, o) {
 }
 
 module.exports = {
-  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, purchasedText, vouchItem, unvouchedOrders, consumeOldestUnvouched, syncVouchRoles, vouchRequiredPayload, refundOrder, refundNote, postTip, fmtNum, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
+  STATUS_TEXT, isRobux, shortLabel, fmtVal, nameFor, need, purchasedText, vouchItem, unvouchedOrders, consumeOldestUnvouched, syncVouchRoles, vouchRequiredPayload, addManualTip, refundOrder, refundNote, postTip, fmtNum, separate, formPayload, postOrderMessages, appendEntry, editFormMsg, deleteMsgs, sendCloseDM, closeNote, orderVars, entriesOf, totalRobux, fieldBlock, itemLabel, MAX_ENTRIES, detailsEmbeds, detailsRows, confirmEmbed, confirmRows, detailsPayload, confirmPayload,
   getChannel, ticketOverwrites, syncTicket, refreshMessages, postConfirm, settlePaymentMsg, logSend,
   claimOrder, markPaid, completeOrder, makeTranscript, logTranscript, closeTicket, reopenTicket,
 };

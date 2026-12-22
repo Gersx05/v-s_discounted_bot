@@ -354,6 +354,31 @@ async function submitProof(i, o, att, userMsg, paidAmount = null) {
   return true;
 }
 
+/** The receipt is sent as a normal picture in the ticket (used when the pop-up has no upload box on the buyer’s device). */
+async function proofByChannel(i, o, paid = null) {
+  await i.reply({
+    embeds: [themed({ accent: true, thumb: false }).setTitle("📸・ Send your receipt").setDescription("Upload your **payment screenshot** in this ticket within **3 minutes**. I’ll attach it to your order automatically.")],
+    flags: EPH,
+  });
+  const key = `pay:${o.id}`;
+  collectors.get(key)?.stop("replaced");
+  const col = i.channel.createMessageCollector({ filter: (m) => m.author.id === i.user.id && m.attachments.some(isImg), max: 1, time: 180_000 });
+  collectors.set(key, col);
+  col.on("collect", async (m) => {
+    try {
+      if (await submitProof(i, o, m.attachments.find(isImg), m, paid))
+        await i.editReply({ embeds: [okEmbed("Payment proof received! Staff will verify it shortly.")] }).catch(() => {});
+    } catch (err) {
+      logErr("payment proof", err);
+      i.followUp({ embeds: [errEmbed("I couldn’t process that screenshot. Please try **Submit Payment Proof** again.")], flags: EPH }).catch(() => {});
+    }
+  });
+  col.on("end", (_c, reason) => {
+    if (collectors.get(key) === col) collectors.delete(key);
+    if (reason === "time") i.editReply({ embeds: [errEmbed("Timed out — click **Submit Payment Proof** to try again.")] }).catch(() => {});
+  });
+}
+
 H["pay:proof"] = async (i) => {
   const o = await C.need(i, PROOF_GUARD);
   if (!o) return;
@@ -365,8 +390,8 @@ H["pay:proof"] = async (i) => {
         .addLabelComponents(
           new D.LabelBuilder()
             .setLabel("Payment receipt screenshot")
-            .setDescription("Attach a clear screenshot of your receipt, then press Submit.")
-            .setFileUploadComponent(new D.FileUploadBuilder().setCustomId("proof").setMinValues(1).setMaxValues(1).setRequired(true)),
+            .setDescription("Attach your receipt. No upload box? Just press Submit and send it in the ticket.")
+            .setFileUploadComponent(new D.FileUploadBuilder().setCustomId("proof").setMinValues(0).setMaxValues(1).setRequired(false)),
           new D.LabelBuilder()
             .setLabel("Amount you sent (₱)")
             .setDescription("Leave as is. Only change it if you sent MORE than the total — the extra is a tip ♡")
@@ -376,35 +401,12 @@ H["pay:proof"] = async (i) => {
         )
     );
   }
-  // Fallback: upload the picture straight in the ticket (no reference number needed).
-  await i.reply({
-    embeds: [themed({ accent: true, thumb: false }).setTitle("📸・ Send your receipt").setDescription("Upload your **payment screenshot** in this ticket within **3 minutes**. I’ll attach it to your order automatically.")],
-    flags: EPH,
-  });
-  const key = `pay:${o.id}`;
-  collectors.get(key)?.stop("replaced");
-  const col = i.channel.createMessageCollector({ filter: (m) => m.author.id === i.user.id && m.attachments.some(isImg), max: 1, time: 180_000 });
-  collectors.set(key, col);
-  col.on("collect", async (m) => {
-    try {
-      if (await submitProof(i, o, m.attachments.find(isImg), m))
-        await i.editReply({ embeds: [okEmbed("Payment proof received! Staff will verify it shortly.")] }).catch(() => {});
-    } catch (err) {
-      logErr("payment proof", err);
-      i.followUp({ embeds: [errEmbed("I couldn’t process that screenshot. Please try **Submit Payment Proof** again.")], flags: EPH }).catch(() => {});
-    }
-  });
-  col.on("end", (_c, reason) => {
-    if (collectors.get(key) === col) collectors.delete(key);
-    if (reason === "time") i.editReply({ embeds: [errEmbed("Timed out — click **Submit Payment Proof** to try again.")] }).catch(() => {});
-  });
+  return proofByChannel(i, o);
 };
 
 H["pay:mproof"] = async (i) => {
   const o = await C.need(i, PROOF_GUARD);
   if (!o) return;
-  const att = i.fields.getUploadedFiles("proof")?.first();
-  if (!att || !isImg(att)) return deny(i, "Please attach an **image** (screenshot) of your receipt.");
   const raw = (i.fields.getTextInputValue("amount") || "").trim();
   let paid = null;
   if (raw) {
@@ -412,6 +414,9 @@ H["pay:mproof"] = async (i) => {
     if (!paid) return deny(i, "Please enter the amount as a number, e.g. `560`.");
     if (paid + 0.001 < o.price) return deny(i, `That’s less than the total (${php(o.price)}). Please send the full amount, or tell staff.`);
   }
+  const att = i.fields.getUploadedFiles("proof")?.first();
+  if (!att) return proofByChannel(i, o, paid); // no upload box on this device → send the picture in the ticket
+  if (!isImg(att)) return deny(i, "Please attach an **image** (screenshot) of your receipt.");
   await i.deferReply({ flags: EPH });
   try {
     const ok = await submitProof(i, o, att, null, paid);
