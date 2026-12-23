@@ -243,9 +243,15 @@ async function settlePaymentMsg(ch, o, text) {
   const e = EmbedBuilder.from(m.embeds[0]).addFields({ name: "Verification", value: text });
   // Point at the attached file again (not its web link). Otherwise Discord also shows the photo as a loose
   // attachment above the card after the edit.
+  const payload = { embeds: [e], components: [] };
   const photo = m.attachments.first();
-  if (photo) e.setImage(`attachment://${photo.name}`);
-  await m.edit({ embeds: [e], components: [] }).catch((er) => logErr("settle", er));
+  if (photo) {
+    const buf = Buffer.from(await (await fetch(photo.url)).arrayBuffer());
+    e.setImage(`attachment://${photo.name}`);
+    payload.files = [new AttachmentBuilder(buf, { name: photo.name })];
+    payload.attachments = [];
+  }
+  await m.edit(payload).catch((er) => logErr("settle", er));
 }
 
 const logSend = async (guild, payload) => {

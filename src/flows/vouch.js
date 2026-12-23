@@ -82,12 +82,16 @@ function vouchVars(u, n) {
   };
 }
 /** The vouch card, plus one picture-embed per extra photo underneath (card first, then pic1, pic2 …). */
-function buildVouchEmbeds(u, n, fileNames, avatarUrl) {
+function buildVouchEmbeds(u, n, fileNames, avatarUrl, mode = fileNames.length === 1 ? "inside" : "beneath") {
   const e = U.textEmbed("vouchPost", vouchVars(u, n), { accent: true, thumb: false });
   e.setThumbnail(avatarUrl);
   const embeds = [e];
-  if (fileNames.length === 1) e.setImage(`attachment://${fileNames[0]}`); // one photo: inside the card
-  else for (const f of fileNames) embeds.push(new D.EmbedBuilder().setColor(e.toJSON().color ?? 0x0b1739).setImage(`attachment://${f}`));
+  const pic = (f) => new D.EmbedBuilder().setColor(e.toJSON().color ?? 0x0b1739).setImage(`attachment://${f}`);
+  // "inside": photo #1 sits in the card, any others come right after it.  "beneath": the card first, then every photo in order.
+  if (mode === "inside" && fileNames.length) {
+    e.setImage(`attachment://${fileNames[0]}`);
+    for (const f of fileNames.slice(1)) embeds.push(pic(f));
+  } else for (const f of fileNames) embeds.push(pic(f));
   return embeds;
 }
 
@@ -241,6 +245,13 @@ async function editVouch(i) {
   if (!msg || msg.author.id !== i.client.user.id || !msg.embeds.length) return deny(i, `I can only edit vouch posts I made in ${vch}. Check the message ID.`);
   const proofs = ["proof", "proof2", "proof3", "proof4"].map((k) => i.options.getAttachment(k)).filter(Boolean);
   if (!proofs.every(isImg)) return deny(i, "Every proof must be an **image**.");
+  // pictures already on the post stay exactly where they are; new ones are added after them (replace:True swaps them all)
+  const existing = [...msg.attachments.values()];
+  const mode = msg.embeds[0]?.image ? "inside" : existing.length >= 2 ? "beneath" : "inside";
+  const replace = !!i.options.getBoolean("replace");
+  if (replace && !proofs.length) return deny(i, "Attach the new picture(s) when you use `replace`.");
+  const keep = replace ? [] : existing;
+  if (keep.length + proofs.length > MAX_PHOTOS) return deny(i, `A vouch can have up to **${MAX_PHOTOS}** pictures. Use \`replace:True\` to swap them all.`);
 
   const rec = Vouches.byMessage(mid);
   const order = rec?.order_id > 0 ? Orders.byId(rec.order_id) : null;
@@ -268,13 +279,13 @@ async function editVouch(i) {
     const user = await i.client.users.fetch(userId);
     card.userId = user.id;
     card.name = user.globalName || user.username;
-    const newFiles = proofs.length ? await downloadAll(proofs) : null;
-    const names = newFiles ? newFiles.map((f) => f.name) : [...msg.attachments.values()].map((a) => a.name);
-    const payload = { embeds: buildVouchEmbeds(card, n, names, user.displayAvatarURL({ size: 256 })) };
-    if (newFiles) {
-      payload.files = newFiles.map((f) => new AttachmentBuilder(f.buf, { name: f.name }));
-      payload.attachments = []; // the old pictures are replaced
-    }
+    // The pictures are re-sent in the same order (old ones first, then any new ones) so the card is drawn exactly like a fresh post.
+    const files = await downloadAll([...keep, ...proofs]);
+    const payload = {
+      embeds: buildVouchEmbeds(card, n, files.map((f) => f.name), user.displayAvatarURL({ size: 256 }), mode),
+      files: files.map((f) => new AttachmentBuilder(f.buf, { name: f.name })),
+      attachments: [],
+    };
     await msg.edit(payload);
     if (rec) Vouches.update(rec.id, { user_id: user.id, feedback: card.feedback, number: n, data: { item: card.item, purchased: card.purchased ?? null, robux: card.robux ?? null, price: card.price ?? null, roblox: card.roblox ?? null } });
     scanCache.rows = null;
