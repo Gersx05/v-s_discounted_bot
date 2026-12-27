@@ -78,6 +78,11 @@ const DEFAULT_TEXTS = {
 };
 
 const _MORE_TEXTS = {
+  eligibleCheck: {
+    title: "♐︎・ ELIGIBLE CHECKER",
+    description:
+      "𖤐 **Username:** {username}\n𖤐 **Display Name:** {displayname}\n𖤐 **Eligible in:** {eligible} of {total}\n⠀⠀⠀⠀✦ ─────── ✦\n{list}\n\n-# Based on how long you’ve been a member. Roblox has the final say on payouts.",
+  },
   vouchCheck: { title: "📋・ VOUCH CHECK", description: "{list}\n\n-# Counted from the posts in {channel}" },
   vouchCheckAll: { title: "🏆・ ALL VOUCHES", description: "{list}\n\n**{total}** vouches from **{people}** people ・ {channel}" },
   vouchRequired: {
@@ -166,6 +171,7 @@ const SAMPLE = {
   formfields: "✦ Username: ArchieRBLX\n✦ Display Name: Archie\n✦ Robux Amount: 500",
 };
 const SAMPLE_BY_KEY = {
+  eligibleCheck: { ...SAMPLE, eligible: "1", total: "2", list: "✅ **[Community One](https://www.roblox.com)** — **ELIGIBLE**\n-# ╰ Member for 32 days\n\n❌ **[Community Two](https://www.roblox.com)** — **NOT ELIGIBLE**\n-# ╰ Not a member yet — tap the name to join" },
   payment: { ...SAMPLE, method: "GCash", accountname: "V. Discounted", accountnumber: "09123456789" },
   paymentSubmitted: { ...SAMPLE, submitted: "5 minutes ago" },
   closeDM: { ...SAMPLE, name: "Archie" },
@@ -188,6 +194,7 @@ const SAMPLE_BY_KEY = {
 };
 const ORDER_VARS = "{customer} {orderid} {type} {username} {displayname} {game} {item} {quantity} {amount} {robux} {status} {total} {staff} {fields}";
 const VARS_HINT = {
+  eligibleCheck: "{username} {displayname} {list} {eligible} {total}",
   orderDetails: ORDER_VARS, orderConfirmed: ORDER_VARS, orderForm: `{header} {formfields} ${ORDER_VARS}`,
   ticketCreated: "{ticket} {user}", reportCreated: "{ticket} {user}", orderWelcome: "{method} {user}",
   payment: "{method} {accountname} {accountnumber} {total} {orderid} {robux} {customer} {type}",

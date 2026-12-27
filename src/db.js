@@ -70,6 +70,7 @@ const DEFAULTS = {
   manualVouch: { enabled: true },
   vouchReactions: DEFAULT_VOUCH_REACTIONS,
   closeDM: { enabled: true },
+  communities: [], // Roblox communities for /eligible check: { id, name, days }
   texts: {},
   buttons: {},
   ui: { mode: "embed" },

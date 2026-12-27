@@ -63,9 +63,21 @@ You’re live ✦
 | `/close` `/reopen` `/rename` `/add` `/remove` `/transcript` | Staff | Ticket management |
 | `/order info` `/stats` | Staff | Lookups & shop statistics |
 | `/vouch count` | Everyone | Total vouches |
+| `/eligible check` | Everyone | Is this Roblox user eligible for a payout in each community? |
+| `/community link\|list\|remove` | Admin | Manage the communities that `/eligible check` looks at |
 
 `/settings` sub-commands: `view`, `theme`, `naming`, `text` (rewrite any bot embed), `text-reset`, `panel` (button labels/emojis), `role`.
 `/form set id:gift fields:"Roblox Username, Game Name, Item Name, Robux Amount"` edits (or creates) order types — up to 5 types, 4 fields each, one field must contain “Robux”.
+
+### Payout eligibility: Roblox API key
+
+`/eligible check` needs `ROBLOX_API_KEY` to read join dates (without it, members show as “MEMBER” instead of “ELIGIBLE”).
+
+1. <https://create.roblox.com/dashboard/credentials> → **Create API Key**, under your own account.
+2. Add the **groups** API with **read** access only (`group:read`).
+3. Put the key in `.env` as `ROBLOX_API_KEY=…` (and in your host’s variables), then restart the bot.
+
+The default wait is 14 days. Change it per community with `/community link … days:`.
 
 ## 6 · Hosting
 

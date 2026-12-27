@@ -6,5 +6,6 @@ const all = [
   ...require("./ticketCmds"),
   ...require("./calc"),
   ...require("./community"),
+  ...require("./eligible"),
 ];
 module.exports = new Map(all.map((c) => [c.data.name, c]));
