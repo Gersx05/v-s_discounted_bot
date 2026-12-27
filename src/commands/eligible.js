@@ -7,7 +7,8 @@ const { EPH, textEmbed, themed, okEmbed, errEmbed, deny, success, isAdmin, logEr
 
 const MAX = 15; // keeps the card under Discord’s text limit
 const DEFAULT_DAYS = 14;
-const mdLink = (name, url) => `[${escapeMarkdown(String(name).replace(/[[\]]/g, ""))}](${url})`;
+// Discord shows "\\_" as typed inside a link, so formatting characters are removed here instead of escaped.
+const mdLink = (name, url) => `[${String(name).replace(/[[\]*~`|\\]/g, "").trim() || "Community"}](${url})`;
 const plural = (n) => `${n} day${n === 1 ? "" : "s"}`;
 const unix = (ms) => Math.ceil(ms / 1000);
 
